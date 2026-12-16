@@ -258,8 +258,10 @@ class MultiComponentPotential(_PotentialBase):
             component uses for its own scale radius, so a single-species
             system reduces exactly to that component's own result.
         binary_treatment : {"auto", "point", "separate"}, optional
-            How to represent a snapshot holding two BHs (see
-            :func:`lanfear.binary.resolve_binary_treatment`). ``"auto"``
+            How to represent the snapshot's BH pair: its two BHs, or the two
+            central ones if it holds more (see
+            :func:`lanfear.binary.binary_properties`); any other BH is
+            attached as its own point mass. ``"auto"``
             (default) attaches a bound binary whose semimajor axis is below its
             influence radius as one point mass at its centre of mass, and a
             wider pair as two separate softened masses; ``"point"`` and

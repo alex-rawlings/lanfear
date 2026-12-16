@@ -28,7 +28,7 @@ Quickstart
    #   One halo of a snapshot too large for memory (e.g. a cosmological box),
    #   streamed in chunks by 16 processes and unwrapped across the box edges:
    #   ps = lf.ParticleSystem.from_gadget_hdf5("snap_099.hdf5", ids=halo_ids, n_workers=16)
-   ps.prepare()             # recentre (BH CoM), align (windowed shape tensor of the field), scale radius, pattern speed
+   ps.prepare()             # recentre (CoM of the central BHs), align (windowed shape tensor of the field), scale radius, pattern speed
    #   ps.prepare(pattern_speed="none")   # static figure instead (see "Figure rotation" in the preparation docs)
 
    # Spherical-ish systems: Hernquist-Ostriker basis.
@@ -227,7 +227,15 @@ SMBH binaries
 -------------
 
 When a snapshot holds exactly two BH particles, ``from_particles`` treats them as
-a (possible) binary. It computes the pair's Keplerian semimajor axis ``a`` and
+a (possible) binary, wherever they are. When it holds more, the two *central* BHs
+are the candidate pair: those in the shrinking sphere holding 10% of all particles,
+the same selection ``prepare(centre="bh_all")`` centres on (see
+:doc:`preparation`). Every other BH, e.g. a wandering one, is attached as its own
+softened point mass, so a compact central binary plus one distant BH gives two
+point masses. If the number of central BHs is not two, there is no pair and every
+BH is attached separately.
+
+``from_particles`` computes the pair's Keplerian semimajor axis ``a`` and
 eccentricity from their relative position and velocity, and its influence
 radius ``r_infl`` (the radius, about the binary's centre of mass, enclosing
 twice the binary mass in field particles). These are stored on
@@ -239,8 +247,7 @@ How the binary is attached is set by ``binary_treatment``:
   point mass** ``M_1 + M_2`` at its centre of mass; a wider (or unbound) pair
   keeps **two separate softened masses** (each softened with ``bh_softening``).
 - ``"point"``: always combine the pair.
-- ``"separate"``: always keep two masses (the behaviour before binaries were
-  recognised).
+- ``"separate"``: always keep the pair as two masses.
 
 A bound binary orbits much faster than any field orbit outside it, so to those
 orbits it acts like a single point mass. Freezing the two BHs at their snapshot

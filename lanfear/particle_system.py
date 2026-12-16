@@ -30,6 +30,11 @@ logger = get_logger(__name__)
 # km/s); matches Potential.DEFAULT_G in potential.py.
 _DEFAULT_G = 43009.1
 
+# Fraction of all particles in the central sphere searched for black holes, to
+# centre on them (ParticleSystem.recentre) and to find the central binary
+# (lanfear.binary.binary_properties).
+_BH_SPHERE_FRAC = 0.10
+
 # Gadget PartType -> species label used throughout the code.
 _PARTTYPE_TO_SPECIES = {
     "PartType0": "GAS",
@@ -1461,47 +1466,125 @@ class ParticleSystem:
         )
         return pos_centre, vel_centre
 
+    def _central_black_holes(self) -> Tuple[np.ndarray, np.ndarray, float]:
+        """Find the black holes in the central sphere.
+
+        The shrinking-sphere method is run on all particles (black holes
+        included) until the sphere holds 10% of them. The search sphere is
+        centred on the result, with the radius that encloses 10% of the
+        particles (rounded up).
+
+        Returns
+        -------
+        indices : numpy.ndarray
+            Particle indices of the black holes inside the sphere, in particle
+            order; empty if there are none.
+        centre : numpy.ndarray
+            (3,) centre of the sphere.
+        radius : float
+            Radius of the sphere.
+        """
+        centre, _ = self.shrinking_sphere_centre(stop_frac=_BH_SPHERE_FRAC, use="all")
+        # The iteration shrinks in discrete steps and so ends somewhat below
+        # the target occupancy; take the radius enclosing it exactly.
+        r = self.radii(centre)
+        n_sphere = int(np.ceil(_BH_SPHERE_FRAC * self.n_particles))
+        radius = float(np.partition(r, n_sphere - 1)[n_sphere - 1])
+        indices = np.flatnonzero((self.species == "BH") & (r <= radius))
+        logger.debug(
+            f"{len(indices)} black hole(s) lie in the central sphere of "
+            f"radius {radius:.4g} about {np.round(centre, 4)}"
+        )
+        return indices, centre, radius
+
+    def _centring_black_holes(self, on: str) -> np.ndarray:
+        """Indices of the black holes that define the centre.
+
+        Parameters
+        ----------
+        on : {"bh_all", "bh_massive"}
+            The centre selection: every central black hole (see
+            :meth:`_central_black_holes`; a warning is logged if there are
+            more than two), or only the most massive of them.
+
+        Returns
+        -------
+        indices : numpy.ndarray
+            Particle indices of the selected black holes.
+
+        Raises
+        ------
+        ValueError
+            If the system has no black holes, or none in the central sphere.
+        """
+        bh = self.black_holes
+        if bh.n_particles == 0:
+            raise ValueError(f"No particles matched centre selection '{on}'")
+        indices, centre, radius = self._central_black_holes()
+        if len(indices) == 0:
+            raise ValueError(
+                f"Cannot centre on '{on}': none of the {bh.n_particles} black hole(s) "
+                f"lie in the central sphere holding {_BH_SPHERE_FRAC:.0%} of the "
+                f"particles (centre {np.round(centre, 4)}, radius {radius:.4g}); the "
+                f"nearest is {bh.radii(centre).min():.4g} from its centre. Choose "
+                f"another centre, e.g. 'shrinking_sphere'"
+            )
+        if on == "bh_massive":
+            return indices[[np.argmax(self.mass[indices])]]
+        if len(indices) > 2:
+            logger.warning(
+                f"Centring on the centre of mass of {len(indices)} black holes "
+                f"in the central sphere (more than a binary); it may not "
+                f"mark the centre of the system"
+            )
+        return indices
+
     def recentre(self, on: str = "bh_all") -> None:
         """Shift positions/velocities so the chosen centre is the origin.
 
         Modifies the system in place, including :attr:`frame`.
 
+        The black-hole selections only consider the central black holes: the
+        shrinking-sphere method is run on all particles until the sphere holds
+        10% of them, and black holes outside that sphere (e.g. wandering, or
+        in a satellite) are ignored.
+
         Parameters
         ----------
         on : str, optional
-            How to define the centre: ``"shrinking_sphere"`` (the shrinking-
-            sphere centre of the field particles; see
-            :meth:`shrinking_sphere_centre`), ``"field"`` (field COM),
-            ``"bh_all"`` (COM of all black holes, the default),
-            ``"bh_massive"`` (the most massive black hole; ties go to the
-            first in particle order), or a species label such as ``"STAR"``. Systems with no BH particles must pass an explicit
+            How to define the centre:
+
+            - ``"bh_all"`` (default): COM of the central black holes. A
+              warning is logged if there are more than two.
+            - ``"bh_massive"``: the most massive central black hole; ties go
+              to the first in particle order.
+            - ``"shrinking_sphere"``: the shrinking-sphere centre of the field
+              particles (see :meth:`shrinking_sphere_centre`).
+            - ``"field"``: COM of the field particles.
+            - a species label such as ``"STAR"``: COM of that species.
+              ``"BH"`` is the COM of every black hole, wherever it is.
+
+            Systems with no central black hole must pass an explicit
             alternative (e.g. ``"shrinking_sphere"``) rather than relying on
             the default.
 
         Raises
         ------
         ValueError
-            If no particles match the requested centre selection.
+            If no particles match the requested centre selection, including
+            when a black-hole selection finds none in the central sphere.
         """
         if on == "shrinking_sphere":
             pos_com, vel_com = self.shrinking_sphere_centre()
         else:
-            if on == "field":
-                mask = self.species != "BH"
-            elif on == "bh_all":
-                mask = self.species == "BH"
-            elif on == "bh_massive":
-                mask = self.species == "BH"
-                if np.any(mask):
-                    i_massive = np.flatnonzero(mask)[np.argmax(self.mass[mask])]
-                    mask = np.zeros_like(mask)
-                    mask[i_massive] = True
+            if on in ("bh_all", "bh_massive"):
+                chosen = self._centring_black_holes(on)
             else:
-                mask = self.species == on
-            if not np.any(mask):
-                raise ValueError(f"No particles matched centre selection '{on}'")
-            pos_com = np.average(self.pos[mask], weights=self.mass[mask], axis=0)
-            vel_com = np.average(self.vel[mask], weights=self.mass[mask], axis=0)
+                chosen = self.species != "BH" if on == "field" else self.species == on
+                if not np.any(chosen):
+                    raise ValueError(f"No particles matched centre selection '{on}'")
+            pos_com = np.average(self.pos[chosen], weights=self.mass[chosen], axis=0)
+            vel_com = np.average(self.vel[chosen], weights=self.mass[chosen], axis=0)
         self.pos = self.pos - pos_com
         self.vel = self.vel - vel_com
         self.frame = self.frame.shifted(pos_com, vel_com)
@@ -2094,7 +2177,9 @@ class ParticleSystem:
         ----------
         centre : str, optional
             How to define the centre, passed to :meth:`recentre` (default
-            ``"bh_all"``; ``"bh_massive"`` centres on the most massive BH).
+            ``"bh_all"``, the COM of the black holes in the central sphere
+            holding 10% of the particles; ``"bh_massive"`` centres on the most
+            massive of them).
         check_figure_rotation : bool, optional
             If True (default) and the resulting pattern speed is zero (so
             orbits will be integrated in a static potential), run
@@ -2122,7 +2207,9 @@ class ParticleSystem:
         Raises
         ------
         ValueError
-            If ``pattern_speed`` is not one of the accepted forms.
+            If ``pattern_speed`` is not one of the accepted forms, or
+            :meth:`recentre` finds no particles for ``centre`` (e.g. no black
+            hole in the central sphere).
         """
         estimate = (
             isinstance(pattern_speed, str) and pattern_speed.lower() == "estimate"

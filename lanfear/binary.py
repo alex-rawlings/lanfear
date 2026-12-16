@@ -1,8 +1,8 @@
 """Supermassive black-hole (SMBH) binary diagnostics.
 
-A snapshot with two BH particles may hold a bound SMBH binary. How the binary is
-represented in the analytical potential depends on how compact it is compared
-with its sphere of influence:
+A snapshot with two BH particles, or with more of which exactly two are central,
+may hold a bound SMBH binary. How the binary is represented in the analytical
+potential depends on how compact it is compared with its sphere of influence:
 
 * A binary with semimajor axis ``a`` smaller than its influence radius
   ``r_infl`` orbits much faster than any field orbit outside it, which sees a
@@ -103,7 +103,7 @@ def influence_radius(
 
 @dataclass
 class BinaryProperties:
-    """Orbital state of a two-BH system at the snapshot.
+    """Orbital state of a pair of BHs at the snapshot.
 
     Parameters
     ----------
@@ -123,6 +123,9 @@ class BinaryProperties:
     influence_radius : float
         Radius enclosing twice the binary mass in field particles, measured
         from the binary's centre of mass (see :func:`influence_radius`).
+    indices : numpy.ndarray
+        (2,) positions of the pair in the system's
+        :attr:`~lanfear.ParticleSystem.black_holes`.
     """
 
     masses: np.ndarray
@@ -132,6 +135,7 @@ class BinaryProperties:
     semimajor_axis: float
     eccentricity: float
     influence_radius: float
+    indices: np.ndarray
 
     @property
     def total_mass(self) -> float:
@@ -186,7 +190,14 @@ def binary_properties(
     G: float = _DEFAULT_G,
     influence_mass_factor: float = 2.0,
 ) -> Optional[BinaryProperties]:
-    """Orbital elements and influence radius of a two-BH snapshot.
+    """Orbital elements and influence radius of the snapshot's BH pair.
+
+    If the system holds exactly two BHs they are the pair, wherever they are.
+    If it holds more, the pair is the two *central* BHs: those in the shrinking
+    sphere holding 10% of all particles, the same selection
+    :meth:`ParticleSystem.recentre` centres on. Other BHs (e.g. wandering, or in
+    a satellite) are not part of the binary. There is no pair if the number of
+    central BHs is not two.
 
     The relative orbit is treated as an isolated Keplerian two-body problem
     (the field's contribution to the pair's relative motion is neglected,
@@ -204,12 +215,19 @@ def binary_properties(
     Returns
     -------
     binary : BinaryProperties or None
-        The binary's properties, or None unless the system holds exactly two
-        BH particles.
+        The pair's properties, or None if the system holds no such pair.
     """
     bh = particles.black_holes
-    if bh.n_particles != 2:
+    if bh.n_particles < 2:
         return None
+    indices = np.arange(2)
+    if bh.n_particles > 2:
+        central, _, _ = particles._central_black_holes()
+        if len(central) != 2:
+            return None
+        # Particle indices -> positions among the BHs.
+        indices = np.searchsorted(np.flatnonzero(particles.species == "BH"), central)
+        bh = bh.select(indices)
 
     masses = np.asarray(bh.mass, dtype=np.float64)
     mu = G * float(np.sum(masses))
@@ -240,18 +258,19 @@ def binary_properties(
         semimajor_axis=float(semimajor_axis),
         eccentricity=eccentricity,
         influence_radius=r_infl,
+        indices=indices,
     )
 
 
 def resolve_binary_treatment(
     binary: Optional[BinaryProperties], binary_treatment: str
 ) -> bool:
-    """Decide whether a two-BH system is attached as one combined point mass.
+    """Decide whether a BH pair is attached as one combined point mass.
 
     Parameters
     ----------
     binary : BinaryProperties or None
-        The binary (None unless the snapshot holds exactly two BHs).
+        The pair found by :func:`binary_properties`, or None.
     binary_treatment : {"auto", "point", "separate"}
         ``"auto"`` combines the pair only when it is a bound binary with
         ``a < r_infl`` (:attr:`BinaryProperties.compact`); ``"point"`` always
@@ -260,7 +279,7 @@ def resolve_binary_treatment(
     Returns
     -------
     combine : bool
-        True if the two BHs should be attached as one point mass at their
+        True if the pair should be attached as one point mass at its
         centre of mass.
 
     Raises

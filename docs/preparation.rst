@@ -4,19 +4,34 @@ Preparing the particle system
 Centring and alignment
 ----------------------
 
-``prepare()`` recentres on the black-hole centre of mass by default
-(``centre="bh_all"``, both position and velocity); ``centre="bh_massive"``
-centres on the most massive BH alone (ties go to the first in particle order),
-which is useful when a satellite or wandering BH would drag the centre of mass
-off the host nucleus. Systems with no BH particles must pass an explicit
-alternative, typically ``centre="shrinking_sphere"`` (robust to a distant,
-mass-biasing stream or outlier population; see ``shrinking_sphere_centre()``),
-or ``centre="field"`` / a species label for a plain mass-weighted centre. ``recentre()`` raises ``ValueError`` rather than
-silently falling back if the requested selection matches no particles.
+``prepare()`` recentres on the central black holes by default
+(``centre="bh_all"``), in both position and velocity:
 
-With two BHs (an SMBH binary), the default ``centre="bh_all"`` puts the binary's
-centre of mass at the origin. Keep it there if the binary matters: orbit
-pericentres (``r_peri``), and hence the binary-interacting flag, are measured
+1. The shrinking-sphere method is run on all particles (every species, BHs
+   included) until the sphere holds 10% of them by number.
+2. The BHs inside that sphere are selected. BHs outside it, such as wandering
+   BHs or those of a satellite, are ignored for the centring (they are still
+   part of the system and of the potential).
+3. The origin is put at the centre of mass of the selected BHs. A warning is
+   logged if there are more than two.
+
+``centre="bh_massive"`` takes the same selection but centres on its most massive
+BH alone (ties go to the first in particle order). Both raise ``ValueError`` if
+there is no BH in the sphere, rather than silently falling back.
+
+Systems with no central BH must pass an explicit alternative, typically
+``centre="shrinking_sphere"`` (the field particles only, shrunk to 1% of them;
+robust to a distant, mass-biasing stream or outlier population; see
+``shrinking_sphere_centre()``), or ``centre="field"`` / a species label for a
+plain mass-weighted centre. ``centre="BH"`` is the centre of mass of every BH,
+wherever it is.
+
+With two central BHs (an SMBH binary), the default ``centre="bh_all"`` puts the
+binary's centre of mass at the origin. If the snapshot holds further BHs outside
+the central sphere, the same two are treated as the binary when the potential is
+built, and the others are attached as separate point masses.
+
+Keep the binary at the origin if it matters to the analysis: orbit pericentres (``r_peri``), and hence the binary-interacting flag, are measured
 from the origin, and a warning is logged if the binary's centre of mass is more
 than one semimajor axis away from it (see "SMBH binaries" in :doc:`usage`).
 
