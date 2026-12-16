@@ -64,7 +64,7 @@ class _PotentialBase:
         self.velocity_unit = np.sqrt(G * field_mass / scale_radius)
         self.time_unit = scale_radius / self.velocity_unit
         self._bh_params: list = []  # each: (mass_ho, np.array([x,y,z]), soft)
-        # BinaryProperties of a two-BH snapshot (physical units), set by
+        # BinaryProperties of the snapshot's BH pair (physical units), set by
         # _attach_black_holes; None otherwise.
         self.binary = None
         self._pattern_speed = np.zeros(3)  # static until set
@@ -198,12 +198,13 @@ class _PotentialBase:
         """Attach the snapshot's black holes as softened point masses.
 
         Called by every ``from_particles`` builder once the field expansion is
-        built. A snapshot with exactly two BHs is first characterised as a
-        binary (:func:`lanfear.binary.binary_properties`, stored on
-        :attr:`binary`), and ``binary_treatment`` decides whether the pair is
-        attached as one combined point mass at its centre of mass or as two
-        separate ones (:func:`lanfear.binary.resolve_binary_treatment`). Any
-        other number of BHs is attached one point mass per BH.
+        built. The two BHs of the snapshot, or the two central ones if it
+        holds more, are first characterised as a binary
+        (:func:`lanfear.binary.binary_properties`, stored on :attr:`binary`),
+        and ``binary_treatment`` decides whether the pair is attached as one
+        combined point mass at its centre of mass or as two separate ones
+        (:func:`lanfear.binary.resolve_binary_treatment`). Every BH that is not
+        part of a combined pair is attached as its own point mass.
 
         A combined binary is softened with a spline softening length equal to
         its semimajor axis (its separation, if an unbound pair is forced to
@@ -218,7 +219,7 @@ class _PotentialBase:
             Spline (Gadget4) softening length of each separately attached point
             mass, in this potential's HO length units.
         binary_treatment : {"auto", "point", "separate"}, optional
-            How to represent a two-BH system (see
+            How to represent the BH pair (see
             :func:`lanfear.binary.resolve_binary_treatment`). ``"auto"``
             (default) combines a bound binary with semimajor axis below its
             influence radius and keeps a wider pair as two masses.
@@ -226,10 +227,10 @@ class _PotentialBase:
         bh = particles.black_holes
         self.binary = binary_properties(particles, G=self.G)
         combine = resolve_binary_treatment(self.binary, binary_treatment)
-        if bh.n_particles > 2 and binary_treatment == "point":
+        if bh.n_particles > 2 and self.binary is None and binary_treatment == "point":
             logger.warning(
-                f"binary_treatment='point' needs exactly two BHs; attaching "
-                f"{bh.n_particles} BHs separately"
+                f"binary_treatment='point' needs exactly two central BHs; "
+                f"attaching all {bh.n_particles} BHs separately"
             )
 
         if self.binary is not None:
@@ -270,7 +271,7 @@ class _PotentialBase:
                 f"({'a' if b.bound else 'separation'}; "
                 f"binary_treatment='{binary_treatment}')"
             )
-            return
+            bh = bh.select(np.delete(np.arange(bh.n_particles), b.indices))
 
         for i in range(bh.n_particles):
             self.add_black_hole(
@@ -278,11 +279,11 @@ class _PotentialBase:
             )
         if bh.n_particles:
             logger.info(
-                f"Attached {bh.n_particles} black hole(s) to the potential"
+                f"Attached {bh.n_particles} separate black hole(s) to the potential"
                 + (
                     f" (binary kept as two masses, "
                     f"binary_treatment='{binary_treatment}')"
-                    if self.binary is not None
+                    if self.binary is not None and not combine
                     else ""
                 )
             )

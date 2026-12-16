@@ -88,7 +88,8 @@ def test_binary_properties_circular():
     # Hernquist enclosed mass r^2 / (1 + r)^2 = 2 * M12 -> r ~ 0.165 (a = 1).
     x = np.sqrt(0.02)
     assert np.isclose(b.influence_radius, x / (1 - x), rtol=0.1)
-    # Not a binary unless there are exactly two BHs.
+    assert np.array_equal(b.indices, [0, 1])
+    # Not a binary without BHs.
     assert lf.binary_properties(ps.field) is None
 
 
@@ -149,6 +150,80 @@ def test_binary_treatment():
 
     with pytest.raises(ValueError, match="binary_treatment"):
         lf.Potential.from_particles(compact, n_max=4, l_max=2, binary_treatment="x")
+
+
+def _add_black_holes(ps, pos, mass):
+    """Insert BHs at rest before the existing particles (so first in BH order)."""
+    n = len(mass)
+    return lf.ParticleSystem(
+        pos=np.vstack([pos, ps.pos]),
+        vel=np.vstack([np.zeros((n, 3)), ps.vel]),
+        mass=np.concatenate([mass, ps.mass]),
+        ids=np.arange(ps.n_particles + n),
+        species=np.concatenate([["BH"] * n, ps.species]),
+        centring=ps.centring,
+        scale_radius=ps.scale_radius,
+    )
+
+
+def test_central_binary_with_distant_bh():
+    """With more than two BHs, the two central ones are the binary and the
+    others are attached separately."""
+    d = 0.01
+    pair = _system_with_binary(separation=d, rel_speed=np.sqrt(G * 0.01 / d))
+    far = np.array([[20.0, 5.0, 0.0]])
+    ps = _add_black_holes(pair, far, np.array([0.02]))
+
+    b, b_pair = lf.binary_properties(ps), lf.binary_properties(pair)
+    assert np.array_equal(b.indices, [1, 2])
+    assert np.isclose(b.semimajor_axis, b_pair.semimajor_axis)
+    assert np.isclose(b.influence_radius, b_pair.influence_radius)
+
+    def attached(**kwargs):
+        pot = lf.Potential.from_particles(ps, n_max=4, l_max=2, **kwargs)
+        assert pot.n_black_holes == len(pot._bh_params)
+        return pot, [
+            (m * pot.field_mass, np.asarray(x) * pot.scale_radius, h)
+            for m, x, h in pot._bh_params
+        ]
+
+    for treatment in ("auto", "point"):
+        pot, bhs = attached(binary_treatment=treatment)
+        assert pot.binary.compact and len(bhs) == 2
+        (m_pair, x_pair, h_pair), (m_far, x_far, h_far) = bhs
+        assert np.isclose(m_pair, 0.01) and np.allclose(x_pair, 0.0)
+        assert np.isclose(h_pair * pot.scale_radius, d)
+        assert np.isclose(m_far, 0.02) and np.allclose(x_far, far[0])
+        assert np.isclose(h_far, 1e-3)
+
+    pot, bhs = attached(binary_treatment="separate")
+    assert pot.binary.compact and len(bhs) == 3
+    assert np.isclose(sum(m for m, _, _ in bhs), 0.03)
+
+    # The default centring selects the same pair, in the prepared frame too.
+    ps.prepare(pattern_speed="none", check_figure_rotation=False)
+    b = lf.binary_properties(ps)
+    assert np.array_equal(b.indices, [1, 2])
+    assert np.allclose(b.centre_of_mass, 0.0)
+
+
+def test_no_central_pair():
+    """Three central BHs, or one central and two distant, are not a binary."""
+    d = 0.01
+    pair = _system_with_binary(separation=d, rel_speed=np.sqrt(G * 0.01 / d))
+    three = _add_black_holes(pair, np.array([[0.0, 0.05, 0.0]]), np.array([0.005]))
+    lone = _add_black_holes(
+        pair.field,
+        np.array([[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.01, 0.0, 0.0]]),
+        np.full(3, 0.005),
+    )
+    for ps in (three, lone):
+        assert lf.binary_properties(ps) is None
+        for treatment in ("auto", "point"):
+            pot = lf.Potential.from_particles(
+                ps, n_max=4, l_max=2, binary_treatment=treatment
+            )
+            assert pot.binary is None and pot.n_black_holes == 3
 
 
 def test_r_peri_resolves_plunge():
@@ -233,6 +308,8 @@ if __name__ == "__main__":
     test_bh_potential_matches_core_kernel()
     test_binary_properties_circular()
     test_binary_treatment()
+    test_central_binary_with_distant_bh()
+    test_no_central_pair()
     test_r_peri_resolves_plunge()
     test_flag_and_drop()
     print("binary checks passed")

@@ -308,9 +308,10 @@ def main():
         "--centre",
         type=str,
         help="centre method; 'auto' (default) centres on the centre of mass of "
-        "the black hole(s) if the snapshot has any, otherwise with the shrinking "
-        "sphere; 'bh_all' centres on the black-hole centre of mass and "
-        "'bh_massive' on the most massive black hole",
+        "the central black hole(s) if the snapshot has any black holes, otherwise "
+        "with the shrinking sphere; 'bh_all' centres on the centre of mass of the "
+        "black holes in the central sphere holding 10%% of all particles and "
+        "'bh_massive' on the most massive of them (an error if there are none)",
         default="auto",
         choices=[
             "auto",

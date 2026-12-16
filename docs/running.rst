@@ -48,10 +48,14 @@ By default none is stored. The syntax is in "In the pipeline" in
 :doc:`rotation_sense`. ``scripts/analyse.py`` then prints the co/counter
 fractions relative to each saved reference, overall and per family, and plots
 them against radius.
-``--centre auto`` (the default) centres on the black-hole centre of mass
-(``bh_all``) if the snapshot has any black holes, otherwise with the shrinking
-sphere (the built-in test snapshot has none). ``--centre bh_massive`` centres on
-the most massive black hole instead.
+``--centre auto`` (the default) centres on the centre of mass of the central
+black holes (``bh_all``) if the snapshot has any black holes, otherwise with the
+shrinking sphere (the built-in test snapshot has none). ``--centre bh_massive``
+centres on the most massive central black hole instead. Central black holes are
+those in the shrinking sphere holding 10% of all particles (see
+:doc:`preparation`); if the snapshot has black holes but none of them is
+central, the run stops with an error and needs an explicit ``--centre``, e.g.
+``shrinking_sphere``.
 The snapshot is loaded, centred and fitted on the root rank only. If that fails
 (for example the potential misses the 0.1% accuracy target), the failure is
 broadcast and every rank exits with an error, rather than the other ranks

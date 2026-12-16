@@ -10,6 +10,8 @@ Run with::
     python tests/test_pipeline.py
 """
 
+import contextlib
+import logging
 import os
 import sys
 import tempfile
@@ -573,48 +575,107 @@ def test_shrinking_sphere():
     print("shrinking-sphere centring OK")
 
 
-def test_recentre_bh():
-    """``bh_all`` centres on the BH centre of mass, ``bh_massive`` on the
-    heaviest BH."""
+def _bh_system(bh_pos, bh_vel, bh_mass, n=1000):
+    """A unit-mass Gaussian star cluster at the origin plus the given BHs.
+
+    The central sphere holding 10% of the particles has a radius of ~0.76.
+    """
     rng = np.random.default_rng(1)
+    n_bh = len(bh_mass)
+    return lf.ParticleSystem(
+        pos=np.vstack([rng.normal(0, 1, (n, 3)), bh_pos]),
+        vel=np.vstack([rng.normal(0, 1, (n, 3)), bh_vel]),
+        mass=np.concatenate([np.full(n, 1.0 / n), bh_mass]),
+        ids=np.arange(n + n_bh),
+        species=np.array(["STAR"] * n + ["BH"] * n_bh),
+    )
+
+
+@contextlib.contextmanager
+def _captured_warnings():
+    """Collect the warnings logged by lanfear.particle_system."""
+    messages = []
+    handler = logging.Handler(level=logging.WARNING)
+    handler.emit = lambda record: messages.append(record.getMessage())
+    log = logging.getLogger("lanfear.particle_system")
+    log.addHandler(handler)
+    try:
+        yield messages
+    finally:
+        log.removeHandler(handler)
+
+
+def test_recentre_bh():
+    """``bh_all`` centres on the COM of the central BHs, ``bh_massive`` on the
+    heaviest of them; BHs outside the central sphere are ignored."""
     n = 1000
-    bh_pos = np.array([[1.0, 0.0, 0.0], [-3.0, 2.0, 0.0]])
-    bh_vel = np.array([[10.0, 0.0, 0.0], [-30.0, 5.0, 0.0]])
-    bh_mass = np.array([3.0, 1.0])
+    # A central pair, and a heavier BH far outside the central sphere.
+    bh_pos = np.array([[0.2, 0.0, 0.0], [-0.2, 0.1, 0.0], [30.0, 5.0, 0.0]])
+    bh_vel = np.array([[10.0, 0.0, 0.0], [-30.0, 5.0, 0.0], [200.0, 0.0, 0.0]])
+    bh_mass = np.array([0.02, 0.03, 0.05])
 
-    def make_system():
-        return lf.ParticleSystem(
-            pos=np.vstack([rng.normal(0, 1, (n, 3)), bh_pos]),
-            vel=np.vstack([rng.normal(0, 1, (n, 3)), bh_vel]),
-            mass=np.concatenate([np.full(n, 1.0 / n), bh_mass]),
-            ids=np.arange(n + 2),
-            species=np.array(["STAR"] * n + ["BH", "BH"]),
-        )
+    for n_bh in (2, 3):  # without and with the distant BH
+        args = bh_pos[:n_bh], bh_vel[:n_bh], bh_mass[:n_bh]
+        ps = _bh_system(*args)
+        with _captured_warnings() as messages:
+            ps.recentre(on="bh_all")
+        com_pos = np.average(bh_pos[:2], weights=bh_mass[:2], axis=0)
+        com_vel = np.average(bh_vel[:2], weights=bh_mass[:2], axis=0)
+        assert np.allclose(ps.pos[n:], args[0] - com_pos)
+        assert np.allclose(ps.vel[n:], args[1] - com_vel)
+        assert np.allclose(ps.frame.centre, com_pos)
+        assert ps.centring == "bh_all"
+        assert not messages, messages  # only the two central BHs count
+        assert ps.black_holes.n_particles == n_bh  # none is removed
 
-    ps = make_system()
-    ps.recentre(on="bh_all")
-    com_pos = np.average(bh_pos, weights=bh_mass, axis=0)
-    com_vel = np.average(bh_vel, weights=bh_mass, axis=0)
-    assert np.allclose(ps.pos[n:], bh_pos - com_pos)
-    assert np.allclose(ps.vel[n:], bh_vel - com_vel)
-    assert ps.centring == "bh_all"
-
-    ps = make_system()
-    ps.recentre(on="bh_massive")
-    assert np.allclose(ps.pos[n], 0.0) and np.allclose(ps.vel[n], 0.0)
-    assert np.allclose(ps.pos[n + 1], bh_pos[1] - bh_pos[0])
-    assert ps.centring == "bh_massive"
-
-    # No BHs: both selections must raise rather than fall back.
-    stars = make_system().select(np.arange(n))
-    for on in ("bh_all", "bh_massive"):
-        try:
-            stars.recentre(on=on)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"recentre(on='{on}') without BHs did not raise")
+        ps = _bh_system(*args)
+        ps.recentre(on="bh_massive")
+        assert np.allclose(ps.pos[n:], args[0] - bh_pos[1])
+        assert np.allclose(ps.vel[n:], args[1] - bh_vel[1])
+        assert ps.centring == "bh_massive"
     print("BH centring OK")
+
+
+def test_recentre_bh_multiple():
+    """More than two central BHs: ``bh_all`` uses them all, with a warning."""
+    n = 1000
+    bh_pos = np.array([[0.2, 0.0, 0.0], [-0.2, 0.1, 0.0], [0.0, 0.0, 0.3]])
+    bh_vel = np.zeros((3, 3))
+    bh_mass = np.array([0.02, 0.03, 0.01])
+    ps = _bh_system(bh_pos, bh_vel, bh_mass)
+    with _captured_warnings() as messages:
+        ps.recentre(on="bh_all")
+    assert np.allclose(ps.pos[n:], bh_pos - np.average(bh_pos, weights=bh_mass, axis=0))
+    assert len(messages) == 1 and "3 black holes" in messages[0], messages
+
+    # A single BH is well defined however many there are.
+    ps = _bh_system(bh_pos, bh_vel, bh_mass)
+    with _captured_warnings() as messages:
+        ps.recentre(on="bh_massive")
+    assert np.allclose(ps.pos[n + 1], 0.0)
+    assert not messages, messages
+    print("multiple-BH centring OK")
+
+
+def test_recentre_bh_none_central():
+    """No BHs, or none in the central sphere: raise rather than fall back,
+    leaving the system untouched."""
+    n = 1000
+    outside = _bh_system(
+        np.array([[5.0, 0.0, 0.0]]), np.zeros((1, 3)), np.array([0.02])
+    )
+    stars = outside.select(np.arange(n))
+    for ps, message in ((outside, "central sphere"), (stars, "No particles matched")):
+        pos = ps.pos.copy()
+        for on in ("bh_all", "bh_massive"):
+            try:
+                ps.recentre(on=on)
+            except ValueError as err:
+                assert message in str(err), err
+            else:
+                raise AssertionError(f"recentre(on='{on}') did not raise")
+            assert np.array_equal(ps.pos, pos) and ps.centring is None
+    print("missing central BH checks passed")
 
 
 def main():
@@ -628,7 +689,7 @@ def main():
         assert ps.n_particles == 200_001
         assert np.sum(ps.species == "BH") == 1
 
-        ps.prepare()  # recentre on field COM, align, estimate scale radius
+        ps.prepare()  # recentre on the central BH, align, estimate scale radius
         print(f"scale radius estimate: {ps.scale_radius:.3f} (true a={a_true})")
         # Half-mass radius of Hernquist is (1+sqrt2) a, so estimate ~ a.
         assert abs(ps.scale_radius - a_true) / a_true < 0.1
@@ -651,6 +712,8 @@ def main():
 if __name__ == "__main__":
     test_shrinking_sphere()
     test_recentre_bh()
+    test_recentre_bh_multiple()
+    test_recentre_bh_none_central()
     test_radius_mask()
     test_random_subset()
     test_select_slice()
