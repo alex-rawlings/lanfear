@@ -7,6 +7,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include "lanfear/azimuthal_harmonic_potential.hpp"
 #include "lanfear/centring.hpp"
 #include "lanfear/composite_potential.hpp"
 #include "lanfear/direct_sum.hpp"
@@ -17,6 +18,7 @@
 #include "lanfear/scf_potential.hpp"
 
 namespace py = pybind11;
+using lanfear::AzimuthalHarmonicPotential;
 using lanfear::CompositePotential;
 using lanfear::MiyamotoNagaiBasisPotential;
 using lanfear::SCFPotential;
@@ -339,6 +341,71 @@ py::array_t<double> disc_scf_sum(const MiyamotoNagaiBasisPotential& self, CArray
     return py::cast(b);
 }
 
+// --- AzimuthalHarmonicPotential tables / pickling -----------------------------
+
+int harmonic_kind(const std::string& kind) {
+    if (kind == "cos") return AzimuthalHarmonicPotential::kCos;
+    if (kind == "sin") return AzimuthalHarmonicPotential::kSin;
+    throw std::runtime_error("kind must be 'cos' or 'sin'");
+}
+
+std::vector<double> node_table(const AzimuthalHarmonicPotential& self, CArray a,
+                               const char* name) {
+    if (a.ndim() != 2 || a.shape(0) != self.n_radial() ||
+        a.shape(1) != self.n_vertical())
+        throw std::runtime_error(std::string(name) +
+                                 " must have shape (n_radial, n_vertical)");
+    return std::vector<double>(a.data(), a.data() + a.size());
+}
+
+void azimuthal_set_harmonic(AzimuthalHarmonicPotential& self, int m,
+                            const std::string& kind, CArray value, CArray d_R,
+                            CArray d_z, CArray d_Rz) {
+    self.set_harmonic(m, harmonic_kind(kind), node_table(self, value, "value"),
+                      node_table(self, d_R, "d_R"), node_table(self, d_z, "d_z"),
+                      node_table(self, d_Rz, "d_Rz"));
+}
+
+py::tuple azimuthal_getstate(const AzimuthalHarmonicPotential& p) {
+    py::list terms;
+    for (int m = 0; m <= p.m_max(); ++m)
+        for (int kind : {AzimuthalHarmonicPotential::kCos,
+                         AzimuthalHarmonicPotential::kSin})
+            if (p.is_active(m, kind))
+                terms.append(py::make_tuple(m, kind, py::cast(p.term_table(m, kind)),
+                                            py::cast(p.multipole_coefficients(m, kind))));
+    py::list bhs;
+    for (const auto& bh : p.black_holes())
+        bhs.append(py::make_tuple(bh.mass, bh.pos[0], bh.pos[1], bh.pos[2],
+                                  bh.softening));
+    return py::make_tuple(p.m_max(), p.n_radial(), p.n_vertical(),
+                          p.radial_scale(), p.vertical_scale(), p.radial_extent(),
+                          p.vertical_extent(), p.reflection_z(),
+                          p.multipole_l_max(), p.blend_cells(), terms, bhs);
+}
+
+AzimuthalHarmonicPotential azimuthal_setstate(py::tuple t) {
+    if (t.size() != 12)
+        throw std::runtime_error("invalid AzimuthalHarmonicPotential state");
+    AzimuthalHarmonicPotential pot(
+        t[0].cast<int>(), t[1].cast<int>(), t[2].cast<int>(), t[3].cast<double>(),
+        t[4].cast<double>(), t[5].cast<double>(), t[6].cast<double>(),
+        t[7].cast<bool>(), t[8].cast<int>(), t[9].cast<int>());
+    for (auto item : t[10].cast<py::list>()) {
+        auto term = item.cast<py::tuple>();
+        pot.restore_term(term[0].cast<int>(), term[1].cast<int>(),
+                         term[2].cast<std::vector<double>>(),
+                         term[3].cast<std::vector<double>>());
+    }
+    for (auto item : t[11].cast<py::list>()) {
+        auto bh = item.cast<py::tuple>();
+        pot.add_black_hole(bh[0].cast<double>(), bh[1].cast<double>(),
+                           bh[2].cast<double>(), bh[3].cast<double>(),
+                           bh[4].cast<double>());
+    }
+    return pot;
+}
+
 // --- CompositePotential construction / pickling -----------------------------
 
 // A component is described from python as a 5-tuple:
@@ -556,6 +623,66 @@ PYBIND11_MODULE(_core, m) {
                 return pot;
             }));
     register_orbit_api(disc);
+
+    // --- AzimuthalHarmonicPotential (Fourier in phi x Hermite tables in R, z) ---
+    py::class_<AzimuthalHarmonicPotential> azimuthal(m, "AzimuthalHarmonicPotential");
+    azimuthal
+        .def(py::init<int, int, int, double, double, double, double, bool, int,
+                      int>(),
+             py::arg("m_max"), py::arg("n_radial"), py::arg("n_vertical"),
+             py::arg("radial_scale"), py::arg("vertical_scale"),
+             py::arg("radial_extent"), py::arg("vertical_extent"),
+             py::arg("reflection_z"), py::arg("multipole_l_max"),
+             py::arg("blend_cells") = 2,
+             "Empty azimuthal-harmonic potential on a grid uniform in "
+             "asinh(R/radial_scale) over [0, radial_extent] and asinh(z/"
+             "vertical_scale) over [-vertical_extent, vertical_extent] ([0, "
+             "vertical_extent] if reflection_z). Fill it with set_harmonic.")
+        .def("set_harmonic", &azimuthal_set_harmonic, py::arg("m"),
+             py::arg("kind"), py::arg("value"), py::arg("d_R"), py::arg("d_z"),
+             py::arg("d_Rz"),
+             "Set the cos or sin term of order m from node data, each "
+             "(n_radial, n_vertical) at radial_nodes x vertical_nodes: the value "
+             "and its d/dR, d/dz and d2/dR dz. Enforces the axis (and mid-plane) "
+             "conditions and fits the exterior multipole.")
+        .def_property_readonly("radial_nodes",
+                               &AzimuthalHarmonicPotential::radial_nodes)
+        .def_property_readonly("vertical_nodes",
+                               &AzimuthalHarmonicPotential::vertical_nodes)
+        .def_property_readonly("m_max", &AzimuthalHarmonicPotential::m_max)
+        .def_property_readonly("n_radial", &AzimuthalHarmonicPotential::n_radial)
+        .def_property_readonly("n_vertical",
+                               &AzimuthalHarmonicPotential::n_vertical)
+        .def_property_readonly("radial_scale",
+                               &AzimuthalHarmonicPotential::radial_scale)
+        .def_property_readonly("vertical_scale",
+                               &AzimuthalHarmonicPotential::vertical_scale)
+        .def_property_readonly("radial_extent",
+                               &AzimuthalHarmonicPotential::radial_extent)
+        .def_property_readonly("vertical_extent",
+                               &AzimuthalHarmonicPotential::vertical_extent)
+        .def_property_readonly("reflection_z",
+                               &AzimuthalHarmonicPotential::reflection_z)
+        .def_property_readonly("multipole_l_max",
+                               &AzimuthalHarmonicPotential::multipole_l_max)
+        .def_property_readonly("blend_cells",
+                               &AzimuthalHarmonicPotential::blend_cells)
+        .def("is_active",
+             [](const AzimuthalHarmonicPotential& s, int m, const std::string& kind) {
+                 return s.is_active(m, harmonic_kind(kind));
+             },
+             py::arg("m"), py::arg("kind"))
+        .def("multipole_degrees", &AzimuthalHarmonicPotential::multipole_degrees,
+             py::arg("m"))
+        .def("multipole_coefficients",
+             [](const AzimuthalHarmonicPotential& s, int m, const std::string& kind) {
+                 return s.multipole_coefficients(m, harmonic_kind(kind));
+             },
+             py::arg("m"), py::arg("kind"),
+             "Exterior multipole coefficients of a term, one per "
+             "multipole_degrees(m).")
+        .def(py::pickle(&azimuthal_getstate, &azimuthal_setstate));
+    register_orbit_api(azimuthal);
 
     // --- CompositePotential (multi-species linear superposition) ---
     py::class_<CompositePotential> composite(m, "CompositePotential");
