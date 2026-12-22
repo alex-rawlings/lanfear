@@ -35,6 +35,11 @@ from .particle_system import Frame, ParticleSystem
 from .binary import BinaryProperties, binary_properties, influence_radius
 from .scf_potential import SCFPotential, TruncationSweep, ValidationResult
 from .mn_basis_potential import MiyamotoNagaiBasisPotential
+from .azimuthal_harmonic_potential import (
+    SYMMETRIES,
+    AzimuthalHarmonicPotential,
+    HarmonicSymmetry,
+)
 from .multi_component_potential import (
     ComponentInfo,
     ComponentSpec,
@@ -117,6 +122,9 @@ __all__ = [
     "influence_radius",
     "SCFPotential",
     "MiyamotoNagaiBasisPotential",
+    "AzimuthalHarmonicPotential",
+    "HarmonicSymmetry",
+    "SYMMETRIES",
     "MultiComponentPotential",
     "ComponentSpec",
     "ComponentInfo",

@@ -42,17 +42,33 @@
 // f_out = (R/r)^m S(r, mu) with S a polynomial in mu = z / r, so it is finite on
 // the z-axis above and below the grid.
 //
-// Units are whatever the caller uses (HO units in lanfear); the class has no G.
+// Fitting. fit_from_particles fills the chosen terms from softened point masses
+// by summing the ring Green's function (ring_kernel.hpp) over particles at every
+// node, which gives each harmonic and its node derivatives exactly for the
+// softened particle set:
+//   C_m(node) = -(eps_m / pi) sum_k m_k g_m(R, z; R_k, z_k) cos(m phi_k),
+//   S_m(node) = -(eps_m / pi) sum_k m_k g_m(R, z; R_k, z_k) sin(m phi_k),
+// eps_0 = 1, eps_{m>0} = 2, each particle with its own Plummer softening. With
+// reflection_z each particle also contributes its mirror image (z -> -z) at
+// half weight, i.e. the z-symmetric part is fitted. Restricting the terms (even
+// m only, cos only) is the matching azimuthal symmetrisation and costs nothing.
+//
+// Units are whatever the caller uses (HO units in lanfear, so G = 1 in the
+// fit); the class has no G.
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "black_hole.hpp"
+#include "ring_kernel.hpp"
 
 namespace lanfear {
 
@@ -304,6 +320,125 @@ public:
         for (int l = m; l <= multipole_l_max_; ++l)
             if (!reflection_z_ || (l + m) % 2 == 0) degrees.push_back(l);
         return degrees;
+    }
+
+    // Fill the given terms ((m, kind) pairs) from point masses at (x, y, z) with
+    // masses `mass` and per-particle Plummer softening lengths `softening`
+    // (G = 1). Every term is replaced; terms not listed stay as they were. With
+    // progress, prints "<X>% of grid nodes fitted" every 10% of nodes.
+    void fit_from_particles(const std::vector<double>& x,
+                            const std::vector<double>& y,
+                            const std::vector<double>& z,
+                            const std::vector<double>& mass,
+                            const std::vector<double>& softening,
+                            const std::vector<std::pair<int, int>>& terms,
+                            bool progress = false) {
+        const std::size_t n_particles = x.size();
+        if (y.size() != n_particles || z.size() != n_particles ||
+            mass.size() != n_particles || softening.size() != n_particles)
+            throw std::invalid_argument(
+                "position, mass and softening arrays must match");
+        if (terms.empty()) throw std::invalid_argument("no terms to fit");
+        for (const auto& [m, kind] : terms) {
+            check_term(m, kind);
+            if (m == 0 && kind == kSin)
+                throw std::invalid_argument("there is no sin term for m = 0");
+        }
+
+        // Particles in cylindrical coordinates. Radii are floored at a tiny
+        // fraction of R0 (the kernel needs R > 0); a particle on the axis then
+        // contributes to m >= 1 only at that negligible level, as it should.
+        const double radius_floor = 1e-8 * radial_scale_;
+        std::vector<double> R_k(n_particles), cos_k(n_particles),
+            sin_k(n_particles), eps2_k(n_particles), weight_k(n_particles);
+        const double image_weight = reflection_z_ ? 0.5 : 1.0;
+        for (std::size_t k = 0; k < n_particles; ++k) {
+            const double R = std::hypot(x[k], y[k]);
+            R_k[k] = std::max(R, radius_floor);
+            cos_k[k] = R > 0.0 ? x[k] / R : 1.0;
+            sin_k[k] = R > 0.0 ? y[k] / R : 0.0;
+            if (!(softening[k] >= 0.0))
+                throw std::invalid_argument("softening must be >= 0");
+            eps2_k[k] = softening[k] * softening[k];
+            weight_k[k] = image_weight * mass[k];
+        }
+
+        const std::vector<double> R_nodes = radial_nodes();
+        const std::vector<double> z_nodes = vertical_nodes();
+        const std::size_t n_nodes =
+            static_cast<std::size_t>(n_radial_) * n_vertical_;
+        const std::size_t n_terms = terms.size();
+        const int width = m_max_ + 1;
+        // out[(term * 4 + q) * n_nodes + node], q = value, d_R, d_z, d_Rz.
+        std::vector<double> out(n_terms * 4 * n_nodes, 0.0);
+        std::atomic<std::size_t> completed{0};
+
+        #pragma omp parallel
+        {
+            std::vector<double> g(4 * width), work(3 * width), sums(4 * n_terms);
+            std::vector<double> cos_m(width), sin_m(width);
+            #pragma omp for schedule(dynamic, 1)
+            for (std::size_t node = 0; node < n_nodes; ++node) {
+                const std::size_t i = node / n_vertical_;
+                const std::size_t j = node % n_vertical_;
+                const double R = std::max(R_nodes[i], radius_floor);
+                const double zn = z_nodes[j];
+                std::fill(sums.begin(), sums.end(), 0.0);
+                for (std::size_t k = 0; k < n_particles; ++k) {
+                    // Azimuthal factors cos(m phi_k), sin(m phi_k).
+                    cos_m[0] = 1.0;
+                    sin_m[0] = 0.0;
+                    for (int m = 1; m <= m_max_; ++m) {
+                        cos_m[m] = cos_m[m - 1] * cos_k[k] - sin_m[m - 1] * sin_k[k];
+                        sin_m[m] = sin_m[m - 1] * cos_k[k] + cos_m[m - 1] * sin_k[k];
+                    }
+                    for (int image = 0; image < (reflection_z_ ? 2 : 1); ++image) {
+                        const double zk = image == 0 ? z[k] : -z[k];
+                        ring_kernel(R, zn, R_k[k], zk, eps2_k[k], m_max_, g.data(),
+                                    g.data() + width, g.data() + 2 * width,
+                                    g.data() + 3 * width, work.data(),
+                                    work.data() + width, work.data() + 2 * width);
+                        for (std::size_t t = 0; t < n_terms; ++t) {
+                            const int m = terms[t].first;
+                            const double angular =
+                                terms[t].second == kCos ? cos_m[m] : sin_m[m];
+                            const double f = weight_k[k] * angular;
+                            double* acc = &sums[4 * t];
+                            acc[0] += f * g[m];
+                            acc[1] += f * g[width + m];
+                            acc[2] += f * g[2 * width + m];
+                            acc[3] += f * g[3 * width + m];
+                        }
+                    }
+                }
+                for (std::size_t t = 0; t < n_terms; ++t) {
+                    const int m = terms[t].first;
+                    const double scale = -(m == 0 ? 1.0 : 2.0) / M_PI;
+                    for (int q = 0; q < 4; ++q)
+                        out[(t * 4 + q) * n_nodes + node] = scale * sums[4 * t + q];
+                }
+                if (progress) {
+                    const std::size_t done = completed.fetch_add(1) + 1;
+                    const int decile = static_cast<int>((done * 10) / n_nodes);
+                    if (decile != static_cast<int>(((done - 1) * 10) / n_nodes)) {
+                        #pragma omp critical(lanfear_progress)
+                        {
+                            std::printf("%d%% of grid nodes fitted\n", decile * 10);
+                            std::fflush(stdout);
+                        }
+                    }
+                }
+            }
+        }
+
+        for (std::size_t t = 0; t < n_terms; ++t) {
+            auto column = [&](int q) {
+                const double* start = &out[(t * 4 + q) * n_nodes];
+                return std::vector<double>(start, start + n_nodes);
+            };
+            set_harmonic(terms[t].first, terms[t].second, column(0), column(1),
+                         column(2), column(3));
+        }
     }
 
     // --- black holes ------------------------------------------------------

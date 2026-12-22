@@ -366,6 +366,31 @@ void azimuthal_set_harmonic(AzimuthalHarmonicPotential& self, int m,
                       node_table(self, d_Rz, "d_Rz"));
 }
 
+void azimuthal_fit(AzimuthalHarmonicPotential& self, CArray pos, CArray mass,
+                   CArray softening, py::list terms, bool progress) {
+    if (pos.ndim() != 2 || pos.shape(1) != 3)
+        throw std::runtime_error("pos must have shape (N, 3)");
+    const py::ssize_t n = pos.shape(0);
+    if (mass.ndim() != 1 || mass.shape(0) != n)
+        throw std::runtime_error("mass must have shape (N,) matching pos");
+    if (softening.ndim() != 1 || softening.shape(0) != n)
+        throw std::runtime_error("softening must have shape (N,) matching pos");
+    std::vector<double> x(n), y(n), z(n);
+    auto p = pos.unchecked<2>();
+    for (py::ssize_t i = 0; i < n; ++i) {
+        x[i] = p(i, 0); y[i] = p(i, 1); z[i] = p(i, 2);
+    }
+    std::vector<double> m(mass.data(), mass.data() + n);
+    std::vector<double> eps(softening.data(), softening.data() + n);
+    std::vector<std::pair<int, int>> term_list;
+    for (auto item : terms) {
+        auto t = item.cast<py::tuple>();
+        term_list.push_back({t[0].cast<int>(), harmonic_kind(t[1].cast<std::string>())});
+    }
+    py::gil_scoped_release release;
+    self.fit_from_particles(x, y, z, m, eps, term_list, progress);
+}
+
 py::tuple azimuthal_getstate(const AzimuthalHarmonicPotential& p) {
     py::list terms;
     for (int m = 0; m <= p.m_max(); ++m)
@@ -645,6 +670,14 @@ PYBIND11_MODULE(_core, m) {
              "(n_radial, n_vertical) at radial_nodes x vertical_nodes: the value "
              "and its d/dR, d/dz and d2/dR dz. Enforces the axis (and mid-plane) "
              "conditions and fits the exterior multipole.")
+        .def("fit_from_particles", &azimuthal_fit, py::arg("pos"), py::arg("mass"),
+             py::arg("softening"), py::arg("terms"), py::arg("progress") = false,
+             "Fill the listed terms [(m, 'cos'|'sin'), ...] from softened point "
+             "masses: pos (N,3), mass (N,), per-particle Plummer softening (N,), "
+             "G = 1. Sums the ring Green's function over particles at every node "
+             "(OpenMP over nodes, GIL released). With reflection_z each particle "
+             "also counts as its z-mirror at half weight. progress=True prints "
+             "'<X>% of grid nodes fitted' every 10% of nodes.")
         .def_property_readonly("radial_nodes",
                                &AzimuthalHarmonicPotential::radial_nodes)
         .def_property_readonly("vertical_nodes",
