@@ -43,10 +43,10 @@ from matplotlib.colors import LinearSegmentedColormap, Normalize
 
 from . import _core
 from ._logging import get_logger
-from .disc_potential import DiscPotential
+from .mn_basis_potential import MiyamotoNagaiBasisPotential
 from .multi_component_potential import MultiComponentPotential
 from .particle_system import Frame, ParticleSystem
-from .potential import Potential
+from .scf_potential import SCFPotential
 from .rotation_sense import (
     DEFAULT_COHERENCE_MIN,
     DEFAULT_PERPENDICULAR,
@@ -59,7 +59,7 @@ from .rotation_sense import (
 )
 
 # Any potential object (see lanfear._potential_base._PotentialBase).
-AnyPotential = Union[Potential, DiscPotential, MultiComponentPotential]
+AnyPotential = Union[SCFPotential, MiyamotoNagaiBasisPotential, MultiComponentPotential]
 
 logger = get_logger(__name__)
 
@@ -1484,7 +1484,7 @@ def analyse_states(
 
     Parameters
     ----------
-    scf : lanfear._core.SCFPotential or lanfear._core.DiscPotential
+    scf : lanfear._core.SCFPotential or lanfear._core.MiyamotoNagaiBasisPotential
         The C++ potential; need only be valid on ``root`` (it is broadcast).
     states : numpy.ndarray or None
         (N, 6) inertial initial states in HO units; need only be valid on
@@ -1646,7 +1646,7 @@ def _build_references(references, particles, potential, frame) -> list:
         Specs, their text forms, or built references.
     particles : ParticleSystem
         The particles specs are measured from.
-    potential : Potential, DiscPotential or MultiComponentPotential
+    potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential
         Resolves ``geometry="auto"``.
     frame : Frame
         The frame of the orbits.
@@ -1728,7 +1728,7 @@ def analyse_family(
 
     Parameters
     ----------
-    potential : Potential, DiscPotential or MultiComponentPotential
+    potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential
         The analytical potential; need only be valid on ``root``.
     particles : ParticleSystem or None
         The particle system; need only be valid on ``root``.
@@ -2074,7 +2074,7 @@ class ParticleTrajectory:
 
         Parameters
         ----------
-        potential : Potential, DiscPotential or MultiComponentPotential
+        potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential
             The analytical potential to integrate in (rotating at its
             ``pattern_speed``).
         pos_phys : array-like of float
@@ -2162,7 +2162,7 @@ class ParticleTrajectory:
 
         Parameters
         ----------
-        potential : Potential, DiscPotential or MultiComponentPotential
+        potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential
             The analytical potential to integrate in.
         particles : ParticleSystem
             The system to look ``particle_id`` up in.

@@ -223,7 +223,7 @@ def main():
     my_records = []
     for n_max, l_max in combos[rank::size]:
         t0 = time.perf_counter()
-        pot = lf.Potential.from_particles(particles, n_max=n_max, l_max=l_max)
+        pot = lf.SCFPotential.from_particles(particles, n_max=n_max, l_max=l_max)
         vr = pot.validate(
             n_shells=args.n_shells, n_directions=args.n_directions, seed=args.seed
         )

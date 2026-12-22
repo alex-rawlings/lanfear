@@ -33,7 +33,7 @@ def _population(n_orbits=160, seed=3):
         species=np.full(n, "STAR"),
     )
     ps.prepare(centre="field", pattern_speed="none", check_figure_rotation=False)
-    pot = lf.Potential.from_particles(ps, n_max=6, l_max=4)
+    pot = lf.SCFPotential.from_particles(ps, n_max=6, l_max=4)
     sub = ps.random_subset(n_orbits, rng=np.random.default_rng(seed))
     res = lf.analyse_family(
         pot, sub, family="STAR", n_periods=20, n_samples=1024, comm=None, progress=False

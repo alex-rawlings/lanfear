@@ -192,7 +192,7 @@ def test_auto_geometry():
     pot = lf.MultiComponentPotential.from_particles(
         ps,
         components={
-            "STAR": lf.disc_component(n_radial=4, n_vert=2),
+            "STAR": lf.mn_basis_component(n_radial=4, n_vert=2),
             "DM": lf.scf_component(n_max=4, l_max=2),
         },
     )

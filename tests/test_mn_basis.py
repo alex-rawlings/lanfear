@@ -1,11 +1,11 @@
 """Disc basis-expansion tests.
 
 Covers the Miyamoto-Nagai primitives, the Gram-matrix quadrature, and the full
-DiscPotential pipeline on a synthetic exponential disc: agreement with direct
+MiyamotoNagaiBasisPotential pipeline on a synthetic exponential disc: agreement with direct
 summation, the advantage over the spheroidal HO basis for a thin disc, and
 integrate -> analyse -> classify running on the disc potential.
 
-    python tests/test_disc.py
+    python tests/test_mn_basis.py
 """
 
 import os
@@ -16,7 +16,11 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lanfear as lf  # noqa: E402
 from lanfear import _core  # noqa: E402
-from lanfear.disc_potential import DiscPotential, _mn_density, _mn_potential  # noqa: E402
+from lanfear.mn_basis_potential import (
+    MiyamotoNagaiBasisPotential,
+    _mn_density,
+    _mn_potential,
+)  # noqa: E402
 from lanfear.orbits import OrbitResults, SUMMARY_COLUMNS  # noqa: E402
 
 
@@ -57,8 +61,8 @@ def test_gram_matrix():
     """Gram quadrature is converged, symmetric, and matches scipy."""
     a = np.array([0.3, 1.0, 2.5])
     b = np.array([0.1, 0.3, 0.3])
-    g300 = DiscPotential._gram_matrix(a, b, n_quad=300)
-    g600 = DiscPotential._gram_matrix(a, b, n_quad=600)
+    g300 = MiyamotoNagaiBasisPotential._gram_matrix(a, b, n_quad=300)
+    g600 = MiyamotoNagaiBasisPotential._gram_matrix(a, b, n_quad=600)
     assert np.allclose(g300, g600, rtol=1e-4)  # converged in n_quad
     assert np.allclose(g300, g300.T, rtol=1e-6)  # symmetric
     try:
@@ -88,7 +92,7 @@ def test_eval_exact():
     """Evaluating with a unit coefficient reproduces the analytic MN potential."""
     a = np.array([0.3, 1.0, 2.5])
     b = np.array([0.3, 0.3, 0.3])
-    core = _core.DiscPotential(a, b)
+    core = _core.MiyamotoNagaiBasisPotential(a, b)
     core.set_coefficients(np.array([0.0, 1.0, 0.0]))
     err = max(
         abs(core.potential(*p) - _mn_potential(*p, a[1], b[1]))
@@ -100,7 +104,9 @@ def test_eval_exact():
 
 def test_exponential_disc_validation():
     ps = exponential_disc(n=30_000)
-    disc = lf.DiscPotential.from_particles(ps, n_radial=10, n_vert=3, rcond=1e-4)
+    disc = lf.MiyamotoNagaiBasisPotential.from_particles(
+        ps, n_radial=10, n_vert=3, rcond=1e-4
+    )
     total = np.sum(disc.core.coefficients)
     v = disc.validate(n_points=3000)
     print(f"  sum(c)={total:.3f}, {v}")
@@ -111,8 +117,8 @@ def test_exponential_disc_validation():
 def test_beats_ho_in_plane():
     """For a thin disc the disc basis beats the spheroidal HO basis in-plane."""
     ps = exponential_disc(z0=0.09, seed=1, n=30_000)  # z0/Rd = 0.03, very thin
-    disc = lf.DiscPotential.from_particles(ps, n_radial=12, n_vert=3)
-    ho = lf.Potential.from_particles(ps, n_max=16, l_max=8)
+    disc = lf.MiyamotoNagaiBasisPotential.from_particles(ps, n_radial=12, n_vert=3)
+    ho = lf.SCFPotential.from_particles(ps, n_max=16, l_max=8)
     pos_ho = ps.field.pos / ps.scale_radius
     m_ho = ps.field.mass / ps.field.mass.sum()
 
@@ -135,7 +141,7 @@ def test_pipeline_and_pickle():
     import pickle
 
     ps = exponential_disc(n=6_000, seed=1)
-    disc = lf.DiscPotential.from_particles(ps, n_radial=10, n_vert=3)
+    disc = lf.MiyamotoNagaiBasisPotential.from_particles(ps, n_radial=10, n_vert=3)
 
     # pickle round-trip of the C++ core.
     core2 = pickle.loads(pickle.dumps(disc.core))

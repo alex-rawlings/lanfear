@@ -1,5 +1,5 @@
-"""Shared base of the potential classes (:class:`~lanfear.Potential`,
-:class:`~lanfear.DiscPotential`, :class:`~lanfear.MultiComponentPotential`).
+"""Shared base of the potential classes (:class:`~lanfear.SCFPotential`,
+:class:`~lanfear.MiyamotoNagaiBasisPotential`, :class:`~lanfear.MultiComponentPotential`).
 
 A subclass sets ``self._core`` (the C++ potential), calls
 :meth:`_PotentialBase._set_units` with its length and mass units, and sets
@@ -31,8 +31,8 @@ logger = get_logger(__name__)
 class _PotentialBase:
     """Mixin providing the API shared by every potential class.
 
-    Not instantiated directly; see :class:`~lanfear.Potential`,
-    :class:`~lanfear.DiscPotential` and :class:`~lanfear.MultiComponentPotential`.
+    Not instantiated directly; see :class:`~lanfear.SCFPotential`,
+    :class:`~lanfear.MiyamotoNagaiBasisPotential` and :class:`~lanfear.MultiComponentPotential`.
     """
 
     # Gravitational constant in the default Gadget unit system
@@ -145,7 +145,7 @@ class _PotentialBase:
 
         Returns
         -------
-        core : lanfear._core.SCFPotential, DiscPotential or CompositePotential
+        core : lanfear._core.SCFPotential, MiyamotoNagaiBasisPotential or CompositePotential
             The wrapped C++ potential object.
         """
         return self._core
@@ -471,8 +471,8 @@ class _PotentialBase:
         """Shared tail of every ``validate()``: evaluate, compare, summarise.
 
         Subclasses build ``pts_ho`` however suits their geometry (isotropic
-        shells for :class:`~lanfear.Potential`, field-particle probes for
-        :class:`~lanfear.DiscPotential` and :class:`~lanfear.MultiComponentPotential`)
+        shells for :class:`~lanfear.SCFPotential`, field-particle probes for
+        :class:`~lanfear.MiyamotoNagaiBasisPotential` and :class:`~lanfear.MultiComponentPotential`)
         and hand the points to this method, which does the actual fit-vs-direct-sum
         comparison and builds the :class:`~lanfear.ValidationResult`.
 
@@ -500,7 +500,7 @@ class _PotentialBase:
         result : lanfear.ValidationResult
             The per-``radii`` and aggregate relative errors.
         """
-        from .potential import ValidationResult
+        from .scf_potential import ValidationResult
 
         phi_fit = self._potential_ho(pts_ho)
         if not include_bh and self.n_black_holes > 0:

@@ -68,7 +68,7 @@ def make_dummy_snapshot(path, n, a=3.0, m_total=1e10, seed=5):
     st = np.sqrt(1 - mu**2)
     pos = np.stack([r * st * np.cos(az), r * st * np.sin(az), r * mu], axis=1)
     Menc = m_total * (r / (r + a)) ** 2
-    vc = np.sqrt(lf.Potential.DEFAULT_G * Menc / np.maximum(r, 1e-6))
+    vc = np.sqrt(lf.SCFPotential.DEFAULT_G * Menc / np.maximum(r, 1e-6))
     phi = np.arctan2(pos[:, 1], pos[:, 0])
     vel = np.stack([-vc * np.sin(phi), vc * np.cos(phi), np.zeros(n)], axis=1)
     with h5py.File(path, "w") as f:
@@ -428,7 +428,7 @@ def main():
         centre = resolve_centre(particles, args.centre)
         print(f"[root] centring with '{centre}'", flush=True)
         particles.prepare(centre=centre, pattern_speed=args.pattern_speed)
-        potential = lf.Potential.from_particles(
+        potential = lf.SCFPotential.from_particles(
             particles, n_max=args.n_max, l_max=args.l_max
         )
         pot_result = potential.validate()

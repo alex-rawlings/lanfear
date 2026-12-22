@@ -1,7 +1,7 @@
 """Orbit-integration tests.
 
 Covers the physics (energy conservation, closed/planar orbits, orbit-type
-signatures) and the full ParticleSystem -> Potential -> analyse_family
+signatures) and the full ParticleSystem -> SCFPotential -> analyse_family
 pipeline. Runs serially; if launched under MPI (srun/mpirun -n P) it also
 exercises the scatter/gather path and checks the result matches serial.
 
@@ -100,7 +100,7 @@ def make_snapshot(path, n=300, a=3.0, m_total=1e10, seed=5):
     st = np.sqrt(1 - mu**2)
     pos = np.stack([r * st * np.cos(az), r * st * np.sin(az), r * mu], axis=1)
     # Circular-ish velocities so periods are well defined (km/s, G in gadget units).
-    G = lf.Potential.DEFAULT_G
+    G = lf.SCFPotential.DEFAULT_G
     Menc = m_total * (r / (r + a)) ** 2
     vc = np.sqrt(G * Menc / np.maximum(r, 1e-6))
     # tangential direction in the x-y plane
@@ -137,7 +137,7 @@ def test_pipeline():
         make_snapshot(path)
         particles = lf.ParticleSystem.from_gadget_hdf5(path)
         particles.prepare(centre="shrinking_sphere")  # no BH particles
-        potential = lf.Potential.from_particles(particles, n_max=10, l_max=2)
+        potential = lf.SCFPotential.from_particles(particles, n_max=10, l_max=2)
 
     res = lf.analyse_family(
         potential, particles, family="STAR", n_periods=15, n_samples=1024, comm="auto"

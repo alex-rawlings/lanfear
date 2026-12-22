@@ -32,9 +32,9 @@ Quickstart
    #   ps.prepare(pattern_speed="none")   # static figure instead (see "Figure rotation" in the preparation docs)
 
    # Spherical-ish systems: Hernquist-Ostriker basis.
-   pot = lf.Potential.from_particles(ps, n_max=18, l_max=7)
+   pot = lf.SCFPotential.from_particles(ps, n_max=18, l_max=7)
    # Flattened / disc-like systems: Miyamoto-Nagai disc basis (same interface).
-   #   pot = lf.DiscPotential.from_particles(ps, n_radial=10, n_vert=3)
+   #   pot = lf.MiyamotoNagaiBasisPotential.from_particles(ps, n_radial=10, n_vert=3)
    #
    # A system built from physically distinct species -- e.g. a stellar disc
    # embedded in a dark-matter halo -- gets an independent fit PER SPECIES,
@@ -44,7 +44,7 @@ Quickstart
    #   pot = lf.MultiComponentPotential.from_particles(
    #       ps,
    #       components={
-   #           "STAR": lf.disc_component(n_radial=8, n_vert=3),
+   #           "STAR": lf.mn_basis_component(n_radial=8, n_vert=3),
    #           "DM": lf.scf_component(n_max=18, l_max=7),
    #       },
    #   )
@@ -54,7 +54,7 @@ Quickstart
    assert result.passed(tolerance=0.02)
 
    # Unsure how to pick n_max / l_max? Sweep them and watch the error converge:
-   sweep = lf.Potential.truncation_convergence(
+   sweep = lf.SCFPotential.truncation_convergence(
        ps, n_max_values=[2, 6, 12, 18], l_max_values=[0, 2, 4, 6]
    )
    sweep.plot()                                  # median error vs n_max and vs l_max
@@ -274,7 +274,7 @@ flagged orbits are kept, and can be dropped from any downstream step:
 
 .. code-block:: python
 
-   pot = lf.Potential.from_particles(ps, n_max=18, l_max=7)     # binary_treatment="auto"
+   pot = lf.SCFPotential.from_particles(ps, n_max=18, l_max=7)     # binary_treatment="auto"
    pot.binary                          # BinaryProperties (a, e, r_infl, ...), or None
    pot.binary.compact                  # True -> attached as one point mass
 

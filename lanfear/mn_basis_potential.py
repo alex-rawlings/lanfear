@@ -1,15 +1,17 @@
-"""Disc-adapted basis-function potential for flattened systems.
+"""Miyamoto-Nagai basis-function potential for flattened, axisymmetric systems.
 
-Wraps :class:`lanfear._core.DiscPotential` (a Miyamoto-Nagai basis). The field
+Wraps :class:`lanfear._core.MiyamotoNagaiBasisPotential`. The field
 particles are expanded in a set of MN density-potential pairs of several radial
 and vertical scales; the (non-orthonormal) coefficients solve the Galerkin
 system ``gram @ c = b`` where ``b`` is the SCF particle sum and ``gram`` is the
 fixed basis Gram matrix. The black hole is re-attached as a softened point mass
 (a compact SMBH binary as one combined point mass, see :mod:`lanfear.binary`),
-exactly as for the spheroidal :class:`~lanfear.Potential`.
+exactly as for the spheroidal :class:`~lanfear.SCFPotential`.
 
-Use this for strongly flattened / disc-like systems; use :class:`~lanfear.Potential`
-(Hernquist-Ostriker) for spherical-ish ones.
+Use this for strongly flattened / disc-like systems; use
+:class:`~lanfear.SCFPotential` (Hernquist-Ostriker) for spherical-ish ones. Every
+basis member is axisymmetric, so this potential cannot represent a bar or
+spiral arms.
 """
 
 from __future__ import annotations
@@ -26,12 +28,12 @@ from .binary import check_binary_treatment
 from .particle_system import ParticleSystem
 
 if TYPE_CHECKING:
-    from .potential import ValidationResult
+    from .scf_potential import ValidationResult
 
 logger = get_logger(__name__)
 
 
-# NumPy Miyamoto-Nagai primitives, matching include/lanfear/disc_potential.hpp.
+# NumPy Miyamoto-Nagai primitives, matching include/lanfear/mn_basis_potential.hpp.
 def _mn_potential(x, y, z, a, b):
     """Potential of a unit-mass Miyamoto-Nagai component (vectorised).
 
@@ -79,8 +81,8 @@ def _mn_density(R, z, a, b):
     return num / den
 
 
-class DiscPotential(_PotentialBase):
-    """Analytical disc potential (MN basis field + softened black holes)."""
+class MiyamotoNagaiBasisPotential(_PotentialBase):
+    """Miyamoto-Nagai basis potential (MN basis field + softened black holes)."""
 
     DEFAULT_G = _PotentialBase.DEFAULT_G
 
@@ -94,14 +96,14 @@ class DiscPotential(_PotentialBase):
         gram,
         G=DEFAULT_G,
     ):
-        """Wrap a built C++ disc potential and record its unit system.
+        """Wrap a built C++ Miyamoto-Nagai basis potential and record its unit system.
 
         Most callers should use :meth:`from_particles` rather than constructing
         this directly.
 
         Parameters
         ----------
-        core : lanfear._core.DiscPotential
+        core : lanfear._core.MiyamotoNagaiBasisPotential
             The built C++ disc-basis potential (coefficients already set).
         scale_radius : float
             Physical length used as the HO length unit.
@@ -244,8 +246,8 @@ class DiscPotential(_PotentialBase):
         bh_softening: float = 1e-3,
         G: float = DEFAULT_G,
         binary_treatment: str = "auto",
-    ) -> "DiscPotential":
-        """Build the disc potential from a prepared ParticleSystem.
+    ) -> "MiyamotoNagaiBasisPotential":
+        """Build the Miyamoto-Nagai basis potential from a prepared ParticleSystem.
 
         Parameters
         ----------
@@ -286,8 +288,8 @@ class DiscPotential(_PotentialBase):
 
         Returns
         -------
-        potential : DiscPotential
-            The disc potential with any black holes re-attached.
+        potential : MiyamotoNagaiBasisPotential
+            The Miyamoto-Nagai basis potential with any black holes re-attached.
         """
         check_binary_treatment(binary_treatment)
         if particles.scale_radius is None:
@@ -305,14 +307,14 @@ class DiscPotential(_PotentialBase):
             a_arr, b_arr = np.asarray(a_scales, float), np.asarray(b_scales, float)
 
         t0 = time.perf_counter()
-        core = _core.DiscPotential(a_arr, b_arr)
+        core = _core.MiyamotoNagaiBasisPotential(a_arr, b_arr)
         b = np.asarray(core.scf_sum(pos_ho, mass_ho))
         gram = cls._gram_matrix(a_arr, b_arr)
         c = cls._solve(gram, b, rcond)
         core.set_coefficients(np.ascontiguousarray(c))
         elapsed = time.perf_counter() - t0
         logger.info(
-            f"Built disc potential ({len(a_arr)} Miyamoto-Nagai basis functions) "
+            f"Built Miyamoto-Nagai basis potential ({len(a_arr)} Miyamoto-Nagai basis functions) "
             f"from {field.n_particles} field particles in {elapsed:.2f} s"
         )
         c_sum = float(np.sum(c))

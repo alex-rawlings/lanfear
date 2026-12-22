@@ -45,7 +45,7 @@ import lanfear as lf
 # leave the other ranks hanging if it fails.
 from run_orbits_mpi import run_on_root
 
-M_TOTAL = 1.0  # total mass, in the 1e10 Msun unit of lanfear.Potential.DEFAULT_G
+M_TOTAL = 1.0  # total mass, in the 1e10 Msun unit of lanfear.SCFPotential.DEFAULT_G
 SCALE_RADIUS = 3.0  # long-axis scale length (kpc)
 
 MODELS = {
@@ -103,7 +103,7 @@ def sample_hernquist_speeds(r, a, rng, chunk_size=16384):
     Returns
     -------
     speeds : numpy.ndarray
-        Speeds in velocity units of ``lanfear.Potential.DEFAULT_G``.
+        Speeds in velocity units of ``lanfear.SCFPotential.DEFAULT_G``.
     """
     psi = 1.0 / (1.0 + r / a)  # dimensionless relative potential
     u_grid = np.geomspace(1e-4, 1.0, 256)  # speed in units of v_esc
@@ -126,7 +126,7 @@ def sample_hernquist_speeds(r, a, rng, chunk_size=16384):
             u[pending[accept]] = trial[accept]
             pending = pending[~accept]
         fraction_of_escape[start : start + chunk_size] = u
-    v_escape = np.sqrt(2.0 * psi * lf.Potential.DEFAULT_G * M_TOTAL / a)
+    v_escape = np.sqrt(2.0 * psi * lf.SCFPotential.DEFAULT_G * M_TOTAL / a)
     return fraction_of_escape * v_escape
 
 
@@ -169,7 +169,7 @@ def corotation_pattern_speed(corotation_radius, b_over_a, c_over_a):
         return 0.0
     a = equivalent_scale_radius(b_over_a, c_over_a)
     r = corotation_radius * (1.0 + np.sqrt(2.0)) * a
-    return np.sqrt(lf.Potential.DEFAULT_G * M_TOTAL * r) / (r * (r + a))
+    return np.sqrt(lf.SCFPotential.DEFAULT_G * M_TOTAL * r) / (r * (r + a))
 
 
 def make_system(n_particles, b_over_a, c_over_a, pattern_speed, seed):
@@ -358,7 +358,7 @@ def main():
                     args.n_particles, pattern_speed=omega, seed=args.seed, **shape
                 )
                 estimate = prepare_system(particles, omega)
-                potential = lf.Potential.from_particles(
+                potential = lf.SCFPotential.from_particles(
                     particles, n_max=args.n_max, l_max=args.l_max
                 )
                 subset = choose_orbits(particles, args.n_orbits, args.seed)
