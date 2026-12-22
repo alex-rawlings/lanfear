@@ -435,7 +435,8 @@ AzimuthalHarmonicPotential azimuthal_setstate(py::tuple t) {
 
 // A component is described from python as a 5-tuple:
 //   (core, coord_scale, phi_weight, acc_weight, label)
-// where `core` is a built SCFPotential or MiyamotoNagaiBasisPotential.
+// where `core` is a built SCFPotential, MiyamotoNagaiBasisPotential or
+// AzimuthalHarmonicPotential.
 lanfear::CompositeComponent component_from_tuple(py::tuple t) {
     if (t.size() != 5)
         throw std::runtime_error(
@@ -457,8 +458,14 @@ lanfear::CompositeComponent component_from_tuple(py::tuple t) {
             lanfear::PotentialVariant(core.cast<MiyamotoNagaiBasisPotential>()), coord_scale,
             phi_weight, acc_weight, label};
     }
+    if (py::isinstance<AzimuthalHarmonicPotential>(core)) {
+        return lanfear::CompositeComponent{
+            lanfear::PotentialVariant(core.cast<AzimuthalHarmonicPotential>()),
+            coord_scale, phi_weight, acc_weight, label};
+    }
     throw std::runtime_error(
-        "component core must be an SCFPotential or MiyamotoNagaiBasisPotential");
+        "component core must be an SCFPotential, MiyamotoNagaiBasisPotential or "
+        "AzimuthalHarmonicPotential");
 }
 
 CompositePotential make_composite(py::list components) {
@@ -533,7 +540,7 @@ py::tuple ring_kernel_batch(CArray R, CArray z, CArray R_source, CArray z_source
 
 py::array_t<double> direct_potential_batch(CArray points, CArray source_pos,
                                            CArray source_mass,
-                                           double softening) {
+                                           CArray softening) {
     if (points.ndim() != 2 || points.shape(1) != 3)
         throw std::runtime_error("points must have shape (N, 3)");
     if (source_pos.ndim() != 2 || source_pos.shape(1) != 3)
@@ -543,11 +550,22 @@ py::array_t<double> direct_potential_batch(CArray points, CArray source_pos,
             "source_mass must have shape (M,) matching source_pos");
 
     const std::size_t m = static_cast<std::size_t>(source_pos.shape(0));
-    std::vector<double> sx(m), sy(m), sz(m), sm(m);
+    // A scalar (or length-1 array) softening applies to every source;
+    // otherwise one softening per source.
+    const bool uniform = softening.ndim() == 0 ||
+                         (softening.ndim() == 1 && softening.shape(0) == 1);
+    if (!uniform && (softening.ndim() != 1 ||
+                     static_cast<std::size_t>(softening.shape(0)) != m))
+        throw std::runtime_error(
+            "softening must be a scalar or have shape (M,) matching source_pos");
+    const double* eps = softening.data();
+
+    std::vector<double> sx(m), sy(m), sz(m), sm(m), se(m);
     auto sp = source_pos.unchecked<2>();
     auto smass = source_mass.unchecked<1>();
     for (std::size_t k = 0; k < m; ++k) {
         sx[k] = sp(k, 0); sy[k] = sp(k, 1); sz[k] = sp(k, 2); sm[k] = smass(k);
+        se[k] = uniform ? eps[0] : eps[k];
     }
 
     const py::ssize_t n = points.shape(0);
@@ -560,7 +578,7 @@ py::array_t<double> direct_potential_batch(CArray points, CArray source_pos,
         for (py::ssize_t i = 0; i < n; ++i)
             o(i) = lanfear::direct_potential(p(i, 0), p(i, 1), p(i, 2),
                                              sx.data(), sy.data(), sz.data(),
-                                             sm.data(), m, softening);
+                                             sm.data(), se.data(), m);
     }
     return out;
 }
@@ -723,7 +741,8 @@ PYBIND11_MODULE(_core, m) {
         .def(py::init(&make_composite), py::arg("components"),
              "Build from a list of (core, coord_scale, phi_weight, "
              "acc_weight, label) tuples, one per species component; core is "
-             "an already-built SCFPotential or MiyamotoNagaiBasisPotential. See "
+             "an already-built SCFPotential, MiyamotoNagaiBasisPotential or "
+             "AzimuthalHarmonicPotential. See "
              "lanfear.MultiComponentPotential, which computes the weights.")
         .def_property_readonly("size", &CompositePotential::size)
         .def(py::pickle(
@@ -780,9 +799,10 @@ PYBIND11_MODULE(_core, m) {
 
     m.def("direct_potential_batch", &direct_potential_batch, py::arg("points"),
           py::arg("source_pos"), py::arg("source_mass"), py::arg("softening"),
-          "Direct-summation softened point-mass potential of source_pos "
+          "Direct-summation spline-softened point-mass potential of source_pos "
           "(M,3)/source_mass (M,) evaluated at points (N,3); returns (N,). "
-          "OpenMP-parallel over points.");
+          "softening is a scalar applied to every source or an (M,) array, "
+          "one softening length per source. OpenMP-parallel over points.");
 
     m.def("shrinking_sphere_centre", &shrinking_sphere_centre_py,
           py::arg("pos"), py::arg("vel"), py::arg("mass"),

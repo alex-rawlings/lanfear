@@ -1,5 +1,6 @@
 """Shared base of the potential classes (:class:`~lanfear.SCFPotential`,
-:class:`~lanfear.MiyamotoNagaiBasisPotential`, :class:`~lanfear.MultiComponentPotential`).
+:class:`~lanfear.MiyamotoNagaiBasisPotential`, :class:`~lanfear.AzimuthalHarmonicPotential`,
+:class:`~lanfear.MultiComponentPotential`).
 
 A subclass sets ``self._core`` (the C++ potential), calls
 :meth:`_PotentialBase._set_units` with its length and mass units, and sets
@@ -15,7 +16,7 @@ rotation is applied only by the orbit integrator (see :mod:`lanfear.orbits`).
 from __future__ import annotations
 
 import time
-from typing import Optional
+from typing import Optional, Tuple, Union
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -38,6 +39,16 @@ class _PotentialBase:
     # Gravitational constant in the default Gadget unit system
     # (kpc, 1e10 Msun, km/s): G = 4.30091e-6 kpc (km/s)^2 / Msun * 1e10.
     DEFAULT_G = 43009.1
+
+    # Default absolute and relative tolerances of the adaptive orbit integrator
+    # for this kind of potential (see integration_tolerances).
+    DEFAULT_ABS_TOL = 1e-10
+    DEFAULT_REL_TOL = 1e-9
+
+    # Shape the basis is built for: "spherical" or "cylindrical". Used where an
+    # aperture must follow a component's shape (rotation-sense references with
+    # geometry="auto"). None for a composite, whose components each have one.
+    geometry: Optional[str] = None
 
     # SCF truncation orders, recorded on the orbit results. Only a single SCF
     # potential has them.
@@ -71,6 +82,24 @@ class _PotentialBase:
         # (3,) 1-sigma uncertainty of the pattern speed; reset when the pattern
         # speed is set.
         self.pattern_speed_sigma: Optional[np.ndarray] = None
+
+    # ------------------------------------------------------ integration
+    @property
+    def integration_tolerances(self) -> Tuple[float, float]:
+        """Default ``(abs_tol, rel_tol)`` of the orbit integrator for this potential.
+
+        Used by :func:`~lanfear.analyse_family` and
+        :meth:`~lanfear.ParticleTrajectory.integrate` when no tolerances are
+        given. Smooth basis expansions use ``(1e-10, 1e-9)``; potentials
+        interpolated from tables need tighter ones for the same energy
+        conservation (see :class:`~lanfear.AzimuthalHarmonicPotential`).
+
+        Returns
+        -------
+        tolerances : tuple of float
+            ``(abs_tol, rel_tol)``.
+        """
+        return (self.DEFAULT_ABS_TOL, self.DEFAULT_REL_TOL)
 
     # ------------------------------------------------------ figure rotation
     @property
@@ -145,7 +174,7 @@ class _PotentialBase:
 
         Returns
         -------
-        core : lanfear._core.SCFPotential, MiyamotoNagaiBasisPotential or CompositePotential
+        core : lanfear._core.SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or CompositePotential
             The wrapped C++ potential object.
         """
         return self._core
@@ -406,7 +435,7 @@ class _PotentialBase:
 
     # ---------------------------------------------------------- validation
     def _direct_potential_ho(
-        self, points_ho: np.ndarray, softening: float
+        self, points_ho: np.ndarray, softening: Union[float, np.ndarray]
     ) -> np.ndarray:
         """Direct-summation potential of the field particles (HO units).
 
@@ -419,8 +448,10 @@ class _PotentialBase:
         ----------
         points_ho : numpy.ndarray
             (N, 3) evaluation points in HO units.
-        softening : float
-            Spline (Gadget4) softening length (HO units) applied to the direct sum.
+        softening : float or numpy.ndarray
+            Spline (Gadget4) softening length (HO units) applied to the direct
+            sum: one length for every field particle, or an (N_field,) array
+            giving each field particle its own.
 
         Returns
         -------
@@ -432,7 +463,7 @@ class _PotentialBase:
             np.ascontiguousarray(points_ho, dtype=np.float64),
             self._field_pos_ho,
             self._field_mass_ho,
-            softening,
+            np.ascontiguousarray(softening, dtype=np.float64),
         )
         elapsed = time.perf_counter() - t0
         logger.info(f"True potential calculated in {elapsed:.2f} s")
@@ -464,9 +495,10 @@ class _PotentialBase:
         self,
         pts_ho: np.ndarray,
         radii: np.ndarray,
-        softening: float,
+        softening: Union[float, np.ndarray],
         include_bh: bool,
         group_size: Optional[int] = None,
+        species: Optional[np.ndarray] = None,
     ):
         """Shared tail of every ``validate()``: evaluate, compare, summarise.
 
@@ -485,8 +517,9 @@ class _PotentialBase:
         radii : numpy.ndarray
             Radii reported on the result: one row per shell when
             ``group_size`` is given, otherwise one per point.
-        softening : float
-            Direct-summation softening (HO units).
+        softening : float or numpy.ndarray
+            Direct-summation softening (HO units): one length, or one per
+            field particle (see :meth:`_direct_potential_ho`).
         include_bh : bool
             If True the analytic side includes the black-hole term.
         group_size : int, optional
@@ -494,6 +527,10 @@ class _PotentialBase:
             many points each (e.g. isotropic directions per shell), and the
             reported per-``radii`` error is the median over each group.
             Omit for one point per radius.
+        species : numpy.ndarray, optional
+            (n_points,) species label of each point, stored on the result so
+            :meth:`~lanfear.ValidationResult.for_species` can split it. Only
+            for one point per radius (no ``group_size``).
 
         Returns
         -------
@@ -518,6 +555,7 @@ class _PotentialBase:
             median=float(np.median(rel)),
             p90=float(np.percentile(rel, 90)),
             worst=float(np.max(rel)),
+            species=species,
         )
         logger.info(
             f"Validation vs direct sum: median={100 * result.median:.2f}% "

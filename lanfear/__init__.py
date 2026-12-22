@@ -44,6 +44,7 @@ from .multi_component_potential import (
     ComponentInfo,
     ComponentSpec,
     MultiComponentPotential,
+    azimuthal_harmonic_component,
     mn_basis_component,
     scf_component,
 )
@@ -130,6 +131,7 @@ __all__ = [
     "ComponentInfo",
     "scf_component",
     "mn_basis_component",
+    "azimuthal_harmonic_component",
     "ValidationResult",
     "TruncationSweep",
     "OrbitResults",

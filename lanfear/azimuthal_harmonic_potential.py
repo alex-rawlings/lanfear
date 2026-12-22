@@ -109,6 +109,15 @@ class AzimuthalHarmonicPotential(_PotentialBase):
     """Azimuthal-harmonic (Fourier x 2D spline) potential plus softened black holes."""
 
     DEFAULT_G = _PotentialBase.DEFAULT_G
+    geometry = "cylindrical"
+    # The tables are piecewise cubic: each cell boundary an orbit crosses costs
+    # the adaptive integrator a little accuracy, so at the general defaults
+    # (1e-10, 1e-9) energy drifts ~100x more than in the SCF (~2e-6 against
+    # ~2e-8 over 50 periods). The drift falls in proportion to the tolerance;
+    # these values restore SCF-level conservation in about the SCF's run time,
+    # since the forces are several times cheaper to evaluate.
+    DEFAULT_ABS_TOL = 1e-12
+    DEFAULT_REL_TOL = 1e-11
 
     def __init__(
         self,

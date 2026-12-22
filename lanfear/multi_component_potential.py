@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Tuple, Union
 
 import numpy as np
 
@@ -39,6 +39,7 @@ from . import _core
 from ._logging import get_logger
 from ._potential_base import _PotentialBase
 from .binary import check_binary_treatment
+from .azimuthal_harmonic_potential import AzimuthalHarmonicPotential
 from .mn_basis_potential import MiyamotoNagaiBasisPotential
 from .particle_system import ParticleSystem
 from .scf_potential import SCFPotential, ValidationResult
@@ -50,14 +51,15 @@ logger = get_logger(__name__)
 class ComponentSpec:
     """Which potential type (and build kwargs) to fit to one species.
 
-    Not constructed directly; use :func:`scf_component` or
-    :func:`mn_basis_component`.
+    Not constructed directly; use :func:`scf_component`,
+    :func:`mn_basis_component` or :func:`azimuthal_harmonic_component`.
 
     Parameters
     ----------
     builder : type
-        :class:`~lanfear.SCFPotential` or :class:`~lanfear.MiyamotoNagaiBasisPotential` -- the
-        class whose ``from_particles`` builds this component.
+        :class:`~lanfear.SCFPotential`, :class:`~lanfear.MiyamotoNagaiBasisPotential`
+        or :class:`~lanfear.AzimuthalHarmonicPotential` -- the class whose
+        ``from_particles`` builds this component.
     kwargs : dict
         Keyword arguments forwarded to ``builder.from_particles`` (excluding
         ``particles`` and ``G``, which :class:`MultiComponentPotential`
@@ -126,6 +128,29 @@ def mn_basis_component(**kwargs) -> ComponentSpec:
     return ComponentSpec(builder=MiyamotoNagaiBasisPotential, kwargs=kwargs)
 
 
+def azimuthal_harmonic_component(**kwargs) -> ComponentSpec:
+    """An azimuthal-harmonic component spec, for a disc, bar or other flattened species.
+
+    The choice for a species that is not axisymmetric (a barred stellar disc,
+    gas with a nuclear ring or offset dust lanes); see
+    :class:`~lanfear.AzimuthalHarmonicPotential`. Each species gets its own grid
+    and softening, so give gas its own component rather than merging it with
+    the stars.
+
+    Parameters
+    ----------
+    **kwargs
+        Forwarded to :meth:`AzimuthalHarmonicPotential.from_particles` (e.g.
+        ``m_max``, ``symmetry``, ``n_radial``, ``softening``).
+
+    Returns
+    -------
+    spec : ComponentSpec
+        Declarative spec for :meth:`MultiComponentPotential.from_particles`.
+    """
+    return ComponentSpec(builder=AzimuthalHarmonicPotential, kwargs=kwargs)
+
+
 @dataclass(frozen=True)
 class ComponentInfo:
     """Provenance of one fitted species component.
@@ -133,7 +158,11 @@ class ComponentInfo:
     Parameters
     ----------
     kind : str
-        The component class name (``"SCFPotential"`` or ``"MiyamotoNagaiBasisPotential"``).
+        The component class name (``"SCFPotential"``,
+        ``"MiyamotoNagaiBasisPotential"`` or ``"AzimuthalHarmonicPotential"``).
+    geometry : str
+        The shape the component's basis is built for, ``"spherical"`` or
+        ``"cylindrical"`` (its class's ``geometry``).
     scale_radius : float
         The component's own (physical) scale radius.
     field_mass : float
@@ -143,6 +172,7 @@ class ComponentInfo:
     """
 
     kind: str
+    geometry: str
     scale_radius: float
     field_mass: float
     n_particles: int
@@ -152,7 +182,8 @@ class MultiComponentPotential(_PotentialBase):
     """Linear superposition of an independently-fit potential per species.
 
     Build with :meth:`from_particles`, giving one :class:`ComponentSpec` (see
-    :func:`scf_component`/:func:`mn_basis_component`) per particle species present
+    :func:`scf_component`, :func:`mn_basis_component`,
+    :func:`azimuthal_harmonic_component`) per particle species present
     in the snapshot; there is no default type. The result works like any
     single-component potential throughout lanfear.
 
@@ -164,6 +195,17 @@ class MultiComponentPotential(_PotentialBase):
             ps,
             components={
                 "STAR": lf.mn_basis_component(n_radial=8, n_vert=3),
+                "DM": lf.scf_component(n_max=18, l_max=7),
+            },
+        )
+
+    A barred disc with gas::
+
+        pot = lf.MultiComponentPotential.from_particles(
+            ps,
+            components={
+                "STAR": lf.azimuthal_harmonic_component(symmetry="bisymmetric"),
+                "GAS": lf.azimuthal_harmonic_component(),
                 "DM": lf.scf_component(n_max=18, l_max=7),
             },
         )
@@ -196,7 +238,8 @@ class MultiComponentPotential(_PotentialBase):
             the shared HO mass unit.
         field_pos_ho : numpy.ndarray
             (N, 3) every species' field-particle positions, in the composite's
-            HO units (kept for validation).
+            HO units (kept for validation), concatenated species by species in
+            the order of ``sub_potentials``.
         field_mass_ho : numpy.ndarray
             (N,) every species' field-particle masses, in the composite's HO
             units (kept for validation).
@@ -204,7 +247,7 @@ class MultiComponentPotential(_PotentialBase):
             Gravitational constant in the physical unit system.
         components : dict of str to ComponentInfo
             Per-species build provenance, for introspection/logging.
-        sub_potentials : dict of str to (SCFPotential or MiyamotoNagaiBasisPotential)
+        sub_potentials : dict of str to (SCFPotential, MiyamotoNagaiBasisPotential or AzimuthalHarmonicPotential)
             The fitted per-species potentials, kept so :meth:`validate_component`
             can delegate to each one's own :meth:`~SCFPotential.validate`.
         """
@@ -214,6 +257,32 @@ class MultiComponentPotential(_PotentialBase):
         self._field_mass_ho = field_mass_ho
         self.components = components
         self._sub_potentials = sub_potentials
+        # Species label of each field particle (same order as field_pos_ho).
+        self._field_species = np.repeat(
+            list(sub_potentials),
+            [len(sub._field_pos_ho) for sub in sub_potentials.values()],
+        )
+        if len(self._field_species) != len(field_pos_ho):
+            raise ValueError(
+                f"{len(field_pos_ho)} field particles but the components hold "
+                f"{len(self._field_species)}"
+            )
+
+    @property
+    def integration_tolerances(self) -> Tuple[float, float]:
+        """Tightest ``(abs_tol, rel_tol)`` among the components' own defaults.
+
+        One component that needs tight tolerances (an
+        :class:`~lanfear.AzimuthalHarmonicPotential`) needs them for the whole
+        sum.
+
+        Returns
+        -------
+        tolerances : tuple of float
+            ``(abs_tol, rel_tol)``.
+        """
+        tolerances = [p.integration_tolerances for p in self._sub_potentials.values()]
+        return (min(t[0] for t in tolerances), min(t[1] for t in tolerances))
 
     # ------------------------------------------------------------- builders
     @classmethod
@@ -239,7 +308,8 @@ class MultiComponentPotential(_PotentialBase):
             together) is inherited as the composite's :attr:`pattern_speed`:
             all components rotate together as one figure.
         components : dict of str to ComponentSpec
-            One :func:`scf_component`/:func:`mn_basis_component` per species
+            One :func:`scf_component`/:func:`mn_basis_component`/
+            :func:`azimuthal_harmonic_component` per species
             present in ``particles.field``. Every present species must have an
             entry, and every entry must match a present species -- there is no
             default potential type.
@@ -335,6 +405,7 @@ class MultiComponentPotential(_PotentialBase):
             n_label = int(np.sum(field.species == label))
             info[label] = ComponentInfo(
                 kind=type(comp).__name__,
+                geometry=type(comp).geometry,
                 scale_radius=comp.scale_radius,
                 field_mass=comp.field_mass,
                 n_particles=n_label,
@@ -358,7 +429,8 @@ class MultiComponentPotential(_PotentialBase):
     def validate(
         self,
         n_points: int = 2000,
-        softening: Optional[float] = None,
+        softening: Optional[Union[float, Dict[str, float]]] = None,
+        n_neighbours: int = 32,
         include_bh: bool = False,
         seed: int = 0,
     ) -> ValidationResult:
@@ -369,16 +441,31 @@ class MultiComponentPotential(_PotentialBase):
         composite's overall shape) and reports the fractional agreement
         against the direct-summation potential of every species together --
         the physically correct "truth", since real gravity does not know
-        about the species split. To check one species' own fit in isolation,
-        use :meth:`validate_component`.
+        about the species split. Split the result by species with
+        :meth:`ValidationResult.for_species`; to check one species' own fit in
+        isolation, use :meth:`validate_component`.
+
+        Each field particle in the direct sum carries its own softening, so
+        species of very different density (a compact bar inside an extended
+        halo) are each softened at their own interparticle spacing. A single
+        softening cannot do this: one set by the halo smooths the bar's
+        potential away, and one set by the bar leaves the halo reference
+        dominated by shot noise.
 
         Parameters
         ----------
         n_points : int, optional
             Number of probe points sampled from the combined field particles.
-        softening : float, optional
-            Softening for the direct sum, in composite HO units. Defaults to
-            a mean interparticle-spacing estimate.
+        softening : float or dict of str to float, optional
+            Spline (Gadget4) softening for the direct sum, in composite HO
+            units. None (default) gives each particle the distance to its
+            ``n_neighbours``-th nearest neighbour *of the same species*
+            (adaptive, per species). A float softens every particle equally; a
+            dict gives each species label its own fixed softening and must
+            cover every species.
+        n_neighbours : int, optional
+            Neighbour rank of the adaptive default (ignored when ``softening``
+            is given).
         include_bh : bool, optional
             If True the analytic side includes the black-hole term. Left off
             by default so the check targets the field components.
@@ -388,20 +475,81 @@ class MultiComponentPotential(_PotentialBase):
         Returns
         -------
         result : ValidationResult
-            The per-point and aggregate relative errors.
+            The per-point and aggregate relative errors, with the species of
+            each probe point.
+
+        Raises
+        ------
+        KeyError
+            If ``softening`` is a dict that misses a species.
         """
         rng = np.random.default_rng(seed)
         n = len(self._field_pos_ho)
         idx = rng.choice(n, size=min(n_points, n), replace=False)
         pts = self._field_pos_ho[idx]
 
-        if softening is None:
-            r_hi = np.percentile(np.linalg.norm(self._field_pos_ho, axis=1), 90)
-            softening = self._default_softening(r_hi)
-
-        return self._validate_points(
-            pts, np.linalg.norm(pts, axis=1), softening, include_bh
+        result = self._validate_points(
+            pts,
+            np.linalg.norm(pts, axis=1),
+            self._direct_sum_softening(softening, n_neighbours),
+            include_bh,
+            species=self._field_species[idx],
         )
+        for label in self._sub_potentials:
+            if np.any(result.species == label):
+                part = result.for_species(label)
+                logger.info(
+                    f"  species '{label}' ({len(part.rel_error)} probes): "
+                    f"median={100 * part.median:.2f}% p90={100 * part.p90:.2f}% "
+                    f"worst={100 * part.worst:.2f}%"
+                )
+        return result
+
+    def _direct_sum_softening(
+        self,
+        softening: Optional[Union[float, Dict[str, float]]],
+        n_neighbours: int,
+    ) -> Union[float, np.ndarray]:
+        """Softening of each field particle for :meth:`validate`'s direct sum.
+
+        Parameters
+        ----------
+        softening : None, float or dict of str to float
+            See :meth:`validate`.
+        n_neighbours : int
+            Neighbour rank of the adaptive (``softening=None``) rule.
+
+        Returns
+        -------
+        softening : float or numpy.ndarray
+            One softening for every particle (float input), otherwise an
+            (N_field,) array in composite HO units.
+
+        Raises
+        ------
+        KeyError
+            If ``softening`` is a dict that misses a species.
+        """
+        if softening is not None and not isinstance(softening, dict):
+            return float(softening)
+        if isinstance(softening, dict):
+            missing = sorted(set(self._sub_potentials) - set(softening))
+            if missing:
+                raise KeyError(f"softening dict has no entry for species {missing}")
+        eps = np.empty(len(self._field_pos_ho))
+        for label in self._sub_potentials:
+            mask = self._field_species == label
+            if softening is None:
+                eps[mask] = AzimuthalHarmonicPotential.adaptive_softening(
+                    self._field_pos_ho[mask], n_neighbours, softening_factor=1.0
+                )
+            else:
+                eps[mask] = float(softening[label])
+            logger.debug(
+                f"Direct-sum softening of species '{label}': "
+                f"median {np.median(eps[mask]):.3g} (composite HO units)"
+            )
+        return eps
 
     def validate_component(self, label: str, **kwargs) -> ValidationResult:
         """Goodness-of-fit of one species' own basis, in isolation.
@@ -417,8 +565,9 @@ class MultiComponentPotential(_PotentialBase):
             Species label (a key of the ``components`` dict passed to
             :meth:`from_particles`).
         **kwargs
-            Passed through to that component's ``validate()`` (``SCFPotential.validate``
-            or ``MiyamotoNagaiBasisPotential.validate``, depending on which basis was used).
+            Passed through to that component's own ``validate()``
+            (``SCFPotential``, ``MiyamotoNagaiBasisPotential`` or
+            ``AzimuthalHarmonicPotential``, depending on which basis was used).
 
         Returns
         -------

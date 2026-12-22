@@ -166,7 +166,7 @@ def pattern_speed_sensitivity(
 
     Parameters
     ----------
-    potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential
+    potential : SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or MultiComponentPotential
         The potential, with ``pattern_speed`` and ``pattern_speed_sigma`` (set
         when the pattern speed was estimated by
         :meth:`lanfear.ParticleSystem.prepare`).

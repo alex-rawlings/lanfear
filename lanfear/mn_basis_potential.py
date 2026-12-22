@@ -85,6 +85,7 @@ class MiyamotoNagaiBasisPotential(_PotentialBase):
     """Miyamoto-Nagai basis potential (MN basis field + softened black holes)."""
 
     DEFAULT_G = _PotentialBase.DEFAULT_G
+    geometry = "cylindrical"
 
     def __init__(
         self,

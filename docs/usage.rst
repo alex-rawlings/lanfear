@@ -49,6 +49,8 @@ Quickstart
    #       },
    #   )
    #   pot.validate_component("DM")   # goodness-of-fit of one species alone
+   #   pot.validate().for_species("STAR")  # composite error at STAR probes; the
+   #   # direct sum softens each species at its own neighbour spacing
    result = pot.validate()                       # analytic potential vs direct sum
    print(result)                                 # median / p90 / worst rel. error
    assert result.passed(tolerance=0.02)

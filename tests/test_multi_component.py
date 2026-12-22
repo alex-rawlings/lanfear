@@ -13,6 +13,7 @@ import os
 import sys
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lanfear as lf  # noqa: E402
@@ -155,6 +156,32 @@ def test_two_component_matches_direct_sum():
     assert rel < 0.10
 
 
+def test_direct_sum_per_particle_softening():
+    """An (M,) softening array softens each source with its own length."""
+    rng = np.random.default_rng(1)
+    points = rng.normal(size=(200, 3))
+    pos_a, pos_b = rng.normal(size=(300, 3)), 3.0 * rng.normal(size=(500, 3))
+    mass_a, mass_b = np.full(300, 1e-3), np.full(500, 2e-3)
+    separate = lf._core.direct_potential_batch(
+        points, pos_a, mass_a, 0.05
+    ) + lf._core.direct_potential_batch(points, pos_b, mass_b, 0.4)
+    combined = lf._core.direct_potential_batch(
+        points,
+        np.r_[pos_a, pos_b],
+        np.r_[mass_a, mass_b],
+        np.r_[np.full(300, 0.05), np.full(500, 0.4)],
+    )
+    np.testing.assert_allclose(combined, separate, rtol=1e-12)
+    # Scalar and length-1 softening are both accepted and agree.
+    np.testing.assert_array_equal(
+        lf._core.direct_potential_batch(points, pos_a, mass_a, 0.05),
+        lf._core.direct_potential_batch(points, pos_a, mass_a, np.array([0.05])),
+    )
+    with pytest.raises(RuntimeError):
+        lf._core.direct_potential_batch(points, pos_a, mass_a, np.full(7, 0.05))
+    print("per-particle direct-sum softening: OK")
+
+
 def test_validate_component():
     """validate_component() checks each species' own fit in isolation."""
     ps = disc_plus_halo_system()
@@ -248,6 +275,8 @@ if __name__ == "__main__":
     test_single_component_matches_standalone()
     print("== two-component vs direct sum ==")
     test_two_component_matches_direct_sum()
+    print("== per-particle direct-sum softening ==")
+    test_direct_sum_per_particle_softening()
     print("== validate_component ==")
     test_validate_component()
     print("== pickle + n_max/l_max ==")
