@@ -31,7 +31,7 @@ def main():
     # Load the particles and build the potential.
     particles = lf.ParticleSystem.from_gadget_hdf5(args.file)
     particles.prepare(pattern_speed=args.pattern_speed)
-    potential = lf.Potential.from_particles(
+    potential = lf.SCFPotential.from_particles(
         particles, n_max=args.n_max, l_max=args.l_max
     )
 

@@ -77,7 +77,7 @@ def test_radius_mask():
     st = np.sqrt(1 - mu**2)
     pos = np.stack([r * st * np.cos(az), r * st * np.sin(az), r * mu], axis=1)
     menc = 1e10 * (r / (r + a)) ** 2
-    vc = np.sqrt(lf.Potential.DEFAULT_G * menc / np.maximum(r, 1e-6))
+    vc = np.sqrt(lf.SCFPotential.DEFAULT_G * menc / np.maximum(r, 1e-6))
     phi = np.arctan2(pos[:, 1], pos[:, 0])
     vel = np.stack([-vc * np.sin(phi), vc * np.cos(phi), np.zeros(n)], axis=1)
     ps = lf.ParticleSystem(
@@ -98,7 +98,7 @@ def test_radius_mask():
     assert combined.sum() == int(np.sum(rr < r_cut))
 
     # The potential is built from ALL particles ...
-    pot = lf.Potential.from_particles(ps, n_max=8, l_max=2)
+    pot = lf.SCFPotential.from_particles(ps, n_max=8, l_max=2)
     # ... but only the inner subset is integrated.
     inner = ps.select(ps.radius_mask(r_cut))
     assert inner.n_particles == int(np.sum(rr < r_cut))
@@ -503,7 +503,7 @@ def test_truncation_convergence():
 
     # A flattened system genuinely needs both radial and angular resolution.
     # The expansion is rebuilt 6 times, so the sample is kept small.
-    sweep = lf.Potential.truncation_convergence(
+    sweep = lf.SCFPotential.truncation_convergence(
         _make_system(flatten=(1.0, 0.85, 0.7), n=5_000),
         n_max_values=[2, 6, 12],
         l_max_values=[0, 2, 4],
@@ -694,7 +694,7 @@ def main():
         # Half-mass radius of Hernquist is (1+sqrt2) a, so estimate ~ a.
         assert abs(ps.scale_radius - a_true) / a_true < 0.1
 
-        pot = lf.Potential.from_particles(ps, n_max=12, l_max=4)
+        pot = lf.SCFPotential.from_particles(ps, n_max=12, l_max=4)
         print(f"built SCF potential; n_black_holes={pot.n_black_holes}")
         assert pot.n_black_holes == 1
 

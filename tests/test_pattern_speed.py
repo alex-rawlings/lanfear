@@ -343,7 +343,7 @@ def test_pattern_speed_sensitivity():
     """Re-classification at Omega_p -+ n sigma, collective-safe and restoring."""
     ps = _tumbling_system([0.0, 0.0, 40.0], n=20000, seed=8)
     ps.prepare(centre="shrinking_sphere")
-    pot = lf.Potential.from_particles(ps, n_max=6, l_max=2)
+    pot = lf.SCFPotential.from_particles(ps, n_max=6, l_max=2)
     omega, sigma = pot.pattern_speed, pot.pattern_speed_sigma
     kwargs = dict(subsample=40, n_periods=10, n_samples=512, comm=None, progress=False)
     sens = lf.pattern_speed_sensitivity(pot, ps, n_sigma=2.0, **kwargs)
@@ -365,7 +365,7 @@ def test_pattern_speed_sensitivity():
     # A non-rotating figure is tested at +-n sigma about z.
     still = _tumbling_system([0.0, 0.0, 0.0], n=20000, seed=8)
     still.prepare(centre="shrinking_sphere")
-    pot0 = lf.Potential.from_particles(still, n_max=6, l_max=2)
+    pot0 = lf.SCFPotential.from_particles(still, n_max=6, l_max=2)
     assert not pot0.rotating and pot0.pattern_speed_sigma is not None
     sens0 = lf.pattern_speed_sensitivity(pot0, still, n_sigma=1.0, **kwargs)
     assert sens0.axis == 2 and not np.any(sens0.pattern_speeds[1])
@@ -386,7 +386,7 @@ def test_potential_inherits():
     """from_particles copies the pattern speed; it can be reassigned."""
     ps = _tumbling_system([0.0, 0.0, 40.0], n=20000, seed=2)
     ps.prepare(centre="shrinking_sphere", pattern_speed=30.0)
-    pot = lf.Potential.from_particles(ps, n_max=6, l_max=2)
+    pot = lf.SCFPotential.from_particles(ps, n_max=6, l_max=2)
     np.testing.assert_array_equal(pot.pattern_speed, [0.0, 0.0, 30.0])
     assert pot.rotating
     np.testing.assert_allclose(pot.pattern_speed_ho, pot.pattern_speed * pot.time_unit)
@@ -400,7 +400,7 @@ def test_potential_inherits():
     # pattern speed clears it.
     ps = _tumbling_system([0.0, 0.0, 40.0], n=20000, seed=2)
     ps.prepare(centre="shrinking_sphere")
-    pot = lf.Potential.from_particles(ps, n_max=6, l_max=2)
+    pot = lf.SCFPotential.from_particles(ps, n_max=6, l_max=2)
     np.testing.assert_array_equal(pot.pattern_speed_sigma, ps.pattern_speed_sigma)
     pot.pattern_speed = 5.0
     assert pot.pattern_speed_sigma is None
@@ -408,7 +408,7 @@ def test_potential_inherits():
     # Never prepared: a static figure.
     raw = _tumbling_system([0.0, 0.0, 40.0], n=20000, seed=2)
     raw.recentre(on="shrinking_sphere")
-    assert not lf.Potential.from_particles(raw, n_max=6, l_max=2).rotating
+    assert not lf.SCFPotential.from_particles(raw, n_max=6, l_max=2).rotating
     print("potential inheritance checks passed")
 
 
@@ -553,7 +553,7 @@ def test_pipeline_records_pattern_speed():
     ps = _tumbling_system([0.0, 0.0, 40.0], n=20000, seed=4)
     ps.prepare(centre="shrinking_sphere")
     assert ps.pattern_speed is not None and np.any(ps.pattern_speed)
-    pot = lf.Potential.from_particles(ps, n_max=6, l_max=2)
+    pot = lf.SCFPotential.from_particles(ps, n_max=6, l_max=2)
     sub = ps.random_subset(20, rng=np.random.default_rng(0))
     res = lf.analyse_family(
         pot, sub, family="STAR", n_periods=10, n_samples=512, comm=None

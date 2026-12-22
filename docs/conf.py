@@ -35,7 +35,7 @@ autodoc_mock_imports = ["lanfear._core"]
 autodoc_member_order = "bysource"
 autodoc_typehints = "description"
 # Some classes document their constructor params on the class docstring
-# (dataclasses), others on __init__'s (e.g. Potential) -- merge both so
+# (dataclasses), others on __init__'s (e.g. SCFPotential) -- merge both so
 # neither convention ends up with a blank, type-only Parameters table.
 autoclass_content = "both"
 

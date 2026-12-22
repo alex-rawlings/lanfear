@@ -67,7 +67,7 @@ def test_missing_and_extra_component_raise():
 
     try:
         lf.MultiComponentPotential.from_particles(
-            ps, components={"STAR": lf.disc_component(n_radial=6, n_vert=2)}
+            ps, components={"STAR": lf.mn_basis_component(n_radial=6, n_vert=2)}
         )
         raise AssertionError("missing DM component spec should have raised")
     except ValueError as exc:
@@ -77,7 +77,7 @@ def test_missing_and_extra_component_raise():
         lf.MultiComponentPotential.from_particles(
             ps,
             components={
-                "STAR": lf.disc_component(n_radial=6, n_vert=2),
+                "STAR": lf.mn_basis_component(n_radial=6, n_vert=2),
                 "DM": lf.scf_component(n_max=6, l_max=4),
                 "GAS": lf.scf_component(n_max=6, l_max=4),
             },
@@ -113,16 +113,16 @@ def test_single_component_matches_standalone():
     )
     ps.prepare(centre="shrinking_sphere")
 
-    disc = lf.DiscPotential.from_particles(ps, n_radial=6, n_vert=2)
+    disc = lf.MiyamotoNagaiBasisPotential.from_particles(ps, n_radial=6, n_vert=2)
     composite = lf.MultiComponentPotential.from_particles(
-        ps, components={"STAR": lf.disc_component(n_radial=6, n_vert=2)}
+        ps, components={"STAR": lf.mn_basis_component(n_radial=6, n_vert=2)}
     )
 
     pts = ps.pos[:200]
     assert np.allclose(composite.potential(pts), disc.potential(pts), rtol=1e-10)
     assert np.allclose(composite.acceleration(pts), disc.acceleration(pts), rtol=1e-10)
     assert abs(composite.scale_radius - disc.scale_radius) / disc.scale_radius < 1e-10
-    print("single-component composite == standalone DiscPotential: OK")
+    print("single-component composite == standalone MiyamotoNagaiBasisPotential: OK")
 
 
 def test_two_component_matches_direct_sum():
@@ -131,7 +131,7 @@ def test_two_component_matches_direct_sum():
     pot = lf.MultiComponentPotential.from_particles(
         ps,
         components={
-            "STAR": lf.disc_component(n_radial=8, n_vert=3),
+            "STAR": lf.mn_basis_component(n_radial=8, n_vert=3),
             "DM": lf.scf_component(n_max=10, l_max=6),
         },
     )
@@ -161,7 +161,7 @@ def test_validate_component():
     pot = lf.MultiComponentPotential.from_particles(
         ps,
         components={
-            "STAR": lf.disc_component(n_radial=8, n_vert=3),
+            "STAR": lf.mn_basis_component(n_radial=8, n_vert=3),
             "DM": lf.scf_component(n_max=10, l_max=6),
         },
     )
@@ -188,7 +188,7 @@ def test_pickle_and_n_max_l_max():
     pot = lf.MultiComponentPotential.from_particles(
         ps,
         components={
-            "STAR": lf.disc_component(n_radial=6, n_vert=2),
+            "STAR": lf.mn_basis_component(n_radial=6, n_vert=2),
             "DM": lf.scf_component(n_max=6, l_max=4),
         },
     )
@@ -220,7 +220,7 @@ def test_orbit_pipeline():
     pot = lf.MultiComponentPotential.from_particles(
         ps,
         components={
-            "STAR": lf.disc_component(n_radial=4, n_vert=2),
+            "STAR": lf.mn_basis_component(n_radial=4, n_vert=2),
             "DM": lf.scf_component(n_max=4, l_max=3),
         },
     )

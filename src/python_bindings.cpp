@@ -10,14 +10,14 @@
 #include "lanfear/centring.hpp"
 #include "lanfear/composite_potential.hpp"
 #include "lanfear/direct_sum.hpp"
-#include "lanfear/disc_potential.hpp"
+#include "lanfear/mn_basis_potential.hpp"
 #include "lanfear/orbit_analysis.hpp"
 #include "lanfear/orbit_integrator.hpp"
 #include "lanfear/scf_potential.hpp"
 
 namespace py = pybind11;
 using lanfear::CompositePotential;
-using lanfear::DiscPotential;
+using lanfear::MiyamotoNagaiBasisPotential;
 using lanfear::SCFPotential;
 
 namespace {
@@ -309,15 +309,15 @@ void register_orbit_api(py::class_<Pot>& cls) {
              "Add a softened point mass at an arbitrary position (HO units).");
 }
 
-// --- DiscPotential construction / SCF sum -----------------------------------
+// --- MiyamotoNagaiBasisPotential construction / SCF sum -----------------------------------
 
-DiscPotential make_disc(CArray a, CArray b) {
-    return DiscPotential(
+MiyamotoNagaiBasisPotential make_disc(CArray a, CArray b) {
+    return MiyamotoNagaiBasisPotential(
         std::vector<double>(a.data(), a.data() + a.size()),
         std::vector<double>(b.data(), b.data() + b.size()));
 }
 
-py::array_t<double> disc_scf_sum(const DiscPotential& self, CArray pos,
+py::array_t<double> disc_scf_sum(const MiyamotoNagaiBasisPotential& self, CArray pos,
                                  CArray mass) {
     if (pos.ndim() != 2 || pos.shape(1) != 3)
         throw std::runtime_error("pos must have shape (N, 3)");
@@ -342,7 +342,7 @@ py::array_t<double> disc_scf_sum(const DiscPotential& self, CArray pos,
 
 // A component is described from python as a 5-tuple:
 //   (core, coord_scale, phi_weight, acc_weight, label)
-// where `core` is a built SCFPotential or DiscPotential.
+// where `core` is a built SCFPotential or MiyamotoNagaiBasisPotential.
 lanfear::CompositeComponent component_from_tuple(py::tuple t) {
     if (t.size() != 5)
         throw std::runtime_error(
@@ -359,13 +359,13 @@ lanfear::CompositeComponent component_from_tuple(py::tuple t) {
             lanfear::PotentialVariant(core.cast<SCFPotential>()), coord_scale,
             phi_weight, acc_weight, label};
     }
-    if (py::isinstance<DiscPotential>(core)) {
+    if (py::isinstance<MiyamotoNagaiBasisPotential>(core)) {
         return lanfear::CompositeComponent{
-            lanfear::PotentialVariant(core.cast<DiscPotential>()), coord_scale,
+            lanfear::PotentialVariant(core.cast<MiyamotoNagaiBasisPotential>()), coord_scale,
             phi_weight, acc_weight, label};
     }
     throw std::runtime_error(
-        "component core must be an SCFPotential or DiscPotential");
+        "component core must be an SCFPotential or MiyamotoNagaiBasisPotential");
 }
 
 CompositePotential make_composite(py::list components) {
@@ -454,25 +454,25 @@ PYBIND11_MODULE(_core, m) {
             }));
     register_orbit_api(scf);
 
-    // --- DiscPotential (Miyamoto-Nagai disc basis) ---
-    py::class_<DiscPotential> disc(m, "DiscPotential");
+    // --- MiyamotoNagaiBasisPotential (Miyamoto-Nagai disc basis) ---
+    py::class_<MiyamotoNagaiBasisPotential> disc(m, "MiyamotoNagaiBasisPotential");
     disc.def(py::init(&make_disc), py::arg("a"), py::arg("b"),
              "Disc basis with Miyamoto-Nagai scales a[i] (radial) and b[i] "
              "(thickness). Coefficients are set after solving the Galerkin "
-             "system (see the python DiscPotential wrapper).")
+             "system (see the python MiyamotoNagaiBasisPotential wrapper).")
         .def("scf_sum", &disc_scf_sum, py::arg("pos"), py::arg("mass"),
              "SCF particle sum b_a = sum_k m_k Phi_a(x_k) -> (M,).")
         .def("set_coefficients",
-             [](DiscPotential& s, std::vector<double> c) {
+             [](MiyamotoNagaiBasisPotential& s, std::vector<double> c) {
                  s.set_coefficients(std::move(c));
              },
              py::arg("coefficients"))
-        .def_property_readonly("coefficients", &DiscPotential::coefficients)
-        .def_property_readonly("basis_a", &DiscPotential::basis_a)
-        .def_property_readonly("basis_b", &DiscPotential::basis_b)
-        .def_property_readonly("size", &DiscPotential::size)
+        .def_property_readonly("coefficients", &MiyamotoNagaiBasisPotential::coefficients)
+        .def_property_readonly("basis_a", &MiyamotoNagaiBasisPotential::basis_a)
+        .def_property_readonly("basis_b", &MiyamotoNagaiBasisPotential::basis_b)
+        .def_property_readonly("size", &MiyamotoNagaiBasisPotential::size)
         .def(py::pickle(
-            [](const DiscPotential& p) {
+            [](const MiyamotoNagaiBasisPotential& p) {
                 py::list bhs;
                 for (const auto& bh : p.black_holes())
                     bhs.append(py::make_tuple(bh.mass, bh.pos[0], bh.pos[1],
@@ -482,8 +482,8 @@ PYBIND11_MODULE(_core, m) {
             },
             [](py::tuple t) {
                 if (t.size() != 4)
-                    throw std::runtime_error("invalid DiscPotential state");
-                auto pot = DiscPotential(t[0].cast<std::vector<double>>(),
+                    throw std::runtime_error("invalid MiyamotoNagaiBasisPotential state");
+                auto pot = MiyamotoNagaiBasisPotential(t[0].cast<std::vector<double>>(),
                                          t[1].cast<std::vector<double>>());
                 pot.set_coefficients(t[2].cast<std::vector<double>>());
                 for (auto item : t[3].cast<py::list>()) {
@@ -502,7 +502,7 @@ PYBIND11_MODULE(_core, m) {
         .def(py::init(&make_composite), py::arg("components"),
              "Build from a list of (core, coord_scale, phi_weight, "
              "acc_weight, label) tuples, one per species component; core is "
-             "an already-built SCFPotential or DiscPotential. See "
+             "an already-built SCFPotential or MiyamotoNagaiBasisPotential. See "
              "lanfear.MultiComponentPotential, which computes the weights.")
         .def_property_readonly("size", &CompositePotential::size)
         .def(py::pickle(

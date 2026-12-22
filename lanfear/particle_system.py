@@ -27,7 +27,7 @@ from ._logging import get_logger
 logger = get_logger(__name__)
 
 # Gravitational constant in the default Gadget unit system (kpc, 1e10 Msun,
-# km/s); matches Potential.DEFAULT_G in potential.py.
+# km/s); matches SCFPotential.DEFAULT_G in potential.py.
 _DEFAULT_G = 43009.1
 
 # Fraction of all particles in the central sphere searched for black holes, to
@@ -1216,7 +1216,7 @@ class ParticleSystem:
         the potential is built from all of it. For example, to integrate only
         the stars inside ``r``::
 
-            pot = lf.Potential.from_particles(ps)          # all particles
+            pot = lf.SCFPotential.from_particles(ps)          # all particles
             inner = ps.select(ps.radius_mask(r))           # subset within r
             res = lf.analyse_family(pot, inner, family="STAR")
 

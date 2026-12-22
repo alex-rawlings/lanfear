@@ -1,15 +1,15 @@
 """High-level potential construction, unit handling, and validation.
 
-:class:`Potential` wraps the C++ :class:`lanfear._core.SCFPotential`. It takes a
+:class:`SCFPotential` wraps the C++ :class:`lanfear._core.SCFPotential`. It takes a
 :class:`ParticleSystem`, splits off the black hole(s), normalises the field
 particles into Hernquist-Ostriker (HO) units, builds the SCF expansion, and
 re-attaches each black hole as a softened point mass at its actual (possibly
 off-centre) position. A bound SMBH binary inside its sphere of influence is
 re-attached as one combined point mass at its centre of mass instead (see
 :mod:`lanfear.binary` and the ``binary_treatment`` argument of
-:meth:`Potential.from_particles`).
+:meth:`SCFPotential.from_particles`).
 
-:meth:`Potential.validate` compares the SCF potential with the
+:meth:`SCFPotential.validate` compares the SCF potential with the
 direct-summation potential of the particles.
 """
 
@@ -145,7 +145,7 @@ class TruncationSweep:
         return np.asarray([ax_n, ax_l], dtype=object)
 
 
-class Potential(_PotentialBase):
+class SCFPotential(_PotentialBase):
     """Analytical potential (SCF field + softened point-mass black holes)."""
 
     DEFAULT_G = _PotentialBase.DEFAULT_G
@@ -206,7 +206,7 @@ class Potential(_PotentialBase):
         bh_softening: float = 1e-3,
         G: float = DEFAULT_G,
         binary_treatment: str = "auto",
-    ) -> "Potential":
+    ) -> "SCFPotential":
         """Build the analytical potential from a prepared ParticleSystem.
 
         Parameters
@@ -241,7 +241,7 @@ class Potential(_PotentialBase):
 
         Returns
         -------
-        potential : Potential
+        potential : SCFPotential
             The analytical potential with any black holes re-attached.
         """
         check_binary_treatment(binary_treatment)

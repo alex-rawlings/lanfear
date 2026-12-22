@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lanfear as lf  # noqa: E402
 from lanfear import _core  # noqa: E402
 
-G = lf.Potential.DEFAULT_G  # kpc, 1e10 Msun, km/s
+G = lf.SCFPotential.DEFAULT_G  # kpc, 1e10 Msun, km/s
 
 
 def _hernquist_field(n, a=1.0, m_total=1.0, seed=11):
@@ -63,10 +63,10 @@ def test_bh_potential_matches_core_kernel():
     ps = _system_with_binary(separation=0.02, rel_speed=0.0, n=5000)
     # Large softening so the test points sit well inside the kernel.
     softening = 0.5
-    with_bh = lf.Potential.from_particles(
+    with_bh = lf.SCFPotential.from_particles(
         ps, n_max=4, l_max=2, bh_softening=softening, binary_treatment="separate"
     )
-    field_only = lf.Potential.from_particles(
+    field_only = lf.SCFPotential.from_particles(
         ps.field, n_max=4, l_max=2, bh_softening=softening
     )
     rng = np.random.default_rng(0)
@@ -97,7 +97,7 @@ def test_binary_treatment():
     """auto combines a compact binary, keeps a wide pair, and the options force it."""
     d = 0.01
     compact = _system_with_binary(separation=d, rel_speed=np.sqrt(G * 0.01 / d))
-    pot = lf.Potential.from_particles(compact, n_max=4, l_max=2)
+    pot = lf.SCFPotential.from_particles(compact, n_max=4, l_max=2)
     assert pot.n_black_holes == 1
     mass_ho, pos_ho, soft_ho = pot._bh_params[0]
     assert np.isclose(mass_ho * pot.field_mass, 0.01)
@@ -106,14 +106,14 @@ def test_binary_treatment():
     assert np.isclose(soft_ho * pot.scale_radius, d)
     # ... and the core uses it: inside h the BH term follows the spline kernel,
     # and outside it is exactly Keplerian.
-    field_only = lf.Potential.from_particles(compact.field, n_max=4, l_max=2)
+    field_only = lf.SCFPotential.from_particles(compact.field, n_max=4, l_max=2)
     pts_ho = np.array([[0.0, 0.0, 0.0], [0.3 * soft_ho, 0, 0], [3 * soft_ho, 0, 0]])
     phi_bh = pot._potential_ho(pts_ho) - field_only._potential_ho(pts_ho)
     assert np.allclose(phi_bh, pot._bh_potential_ho(pts_ho), rtol=1e-10)
     assert np.isclose(phi_bh[2], -mass_ho / (3 * soft_ho), rtol=1e-10)
     assert pot.binary is not None and pot.binary.compact
 
-    forced = lf.Potential.from_particles(
+    forced = lf.SCFPotential.from_particles(
         compact, n_max=4, l_max=2, binary_treatment="separate"
     )
     assert forced.n_black_holes == 2
@@ -122,11 +122,11 @@ def test_binary_treatment():
 
     # Wide pair at rest: bound (radial) with a = separation / 2 = 0.5 > r_infl.
     wide = _system_with_binary(separation=1.0, rel_speed=0.0)
-    pot = lf.Potential.from_particles(wide, n_max=4, l_max=2)
+    pot = lf.SCFPotential.from_particles(wide, n_max=4, l_max=2)
     assert pot.binary.bound and not pot.binary.compact
     assert np.isclose(pot.binary.semimajor_axis, 0.5)
     assert pot.n_black_holes == 2
-    forced = lf.Potential.from_particles(
+    forced = lf.SCFPotential.from_particles(
         wide, n_max=4, l_max=2, binary_treatment="point"
     )
     assert forced.n_black_holes == 1
@@ -134,10 +134,10 @@ def test_binary_treatment():
 
     # Unbound pair: never combined by auto.
     unbound = _system_with_binary(separation=0.01, rel_speed=1e4)
-    pot = lf.Potential.from_particles(unbound, n_max=4, l_max=2)
+    pot = lf.SCFPotential.from_particles(unbound, n_max=4, l_max=2)
     assert not pot.binary.bound and pot.n_black_holes == 2
     # Forced to combine, an unbound pair is softened on its separation.
-    forced = lf.Potential.from_particles(
+    forced = lf.SCFPotential.from_particles(
         unbound, n_max=4, l_max=2, binary_treatment="point"
     )
     assert np.isclose(forced._bh_params[0][2] * forced.scale_radius, 0.01)
@@ -149,7 +149,7 @@ def test_binary_treatment():
     assert mc.n_black_holes == 1 and mc.binary.compact
 
     with pytest.raises(ValueError, match="binary_treatment"):
-        lf.Potential.from_particles(compact, n_max=4, l_max=2, binary_treatment="x")
+        lf.SCFPotential.from_particles(compact, n_max=4, l_max=2, binary_treatment="x")
 
 
 def _add_black_holes(ps, pos, mass):
@@ -180,7 +180,7 @@ def test_central_binary_with_distant_bh():
     assert np.isclose(b.influence_radius, b_pair.influence_radius)
 
     def attached(**kwargs):
-        pot = lf.Potential.from_particles(ps, n_max=4, l_max=2, **kwargs)
+        pot = lf.SCFPotential.from_particles(ps, n_max=4, l_max=2, **kwargs)
         assert pot.n_black_holes == len(pot._bh_params)
         return pot, [
             (m * pot.field_mass, np.asarray(x) * pot.scale_radius, h)
@@ -220,7 +220,7 @@ def test_no_central_pair():
     for ps in (three, lone):
         assert lf.binary_properties(ps) is None
         for treatment in ("auto", "point"):
-            pot = lf.Potential.from_particles(
+            pot = lf.SCFPotential.from_particles(
                 ps, n_max=4, l_max=2, binary_treatment=treatment
             )
             assert pot.binary is None and pot.n_black_holes == 3
@@ -260,7 +260,7 @@ def test_flag_and_drop():
     """Binary-interacting orbits are flagged from r_peri and can be dropped."""
     d = 0.01
     ps = _system_with_binary(separation=d, rel_speed=np.sqrt(G * 0.01 / d), n=5000)
-    pot = lf.Potential.from_particles(ps, n_max=6, l_max=2, bh_softening=1e-3)
+    pot = lf.SCFPotential.from_particles(ps, n_max=6, l_max=2, bh_softening=1e-3)
     sub = ps.select(np.r_[np.arange(80), ps.n_particles - 2, ps.n_particles - 1])
     # Generous factor so a test-sized population has some flagged orbits.
     res = lf.analyse_family(

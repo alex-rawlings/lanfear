@@ -62,11 +62,11 @@ inline double mn_density(double R, double z, double a, double b) {
 
 // --- Disc basis-function potential ------------------------------------------
 
-class DiscPotential {
+class MiyamotoNagaiBasisPotential {
 public:
     // Basis scale lists a[i], b[i] (equal length). Coefficients start at zero
     // and are set after solving the Galerkin system.
-    DiscPotential(std::vector<double> a, std::vector<double> b)
+    MiyamotoNagaiBasisPotential(std::vector<double> a, std::vector<double> b)
         : a_(std::move(a)), b_(std::move(b)), coeff_(a_.size(), 0.0) {
         if (a_.size() != b_.size())
             throw std::invalid_argument("a and b must have equal length");
