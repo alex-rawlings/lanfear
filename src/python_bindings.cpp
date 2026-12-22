@@ -13,6 +13,7 @@
 #include "lanfear/mn_basis_potential.hpp"
 #include "lanfear/orbit_analysis.hpp"
 #include "lanfear/orbit_integrator.hpp"
+#include "lanfear/ring_kernel.hpp"
 #include "lanfear/scf_potential.hpp"
 
 namespace py = pybind11;
@@ -378,6 +379,66 @@ CompositePotential make_composite(py::list components) {
 
 // Direct-summation (softened point-mass) potential of (source_pos, source_mass)
 // evaluated at `points`, OpenMP-parallel over the points.
+// --- Ring Green's function (azimuthal-harmonic potential building blocks) ----
+
+// Q_{m-1/2}(1 + delta) and its first two chi-derivatives for each delta.
+py::tuple toroidal_q_batch(CArray delta, int m_max) {
+    if (delta.ndim() != 1) throw std::runtime_error("delta must have shape (N,)");
+    if (m_max < 0) throw std::runtime_error("m_max must be >= 0");
+    const py::ssize_t n = delta.shape(0);
+    const py::ssize_t width = m_max + 1;
+    py::array_t<double> q({n, width}), dq({n, width}), d2q({n, width});
+    const double* d = delta.data();
+    double* qp = q.mutable_data();
+    double* dqp = dq.mutable_data();
+    double* d2qp = d2q.mutable_data();
+    {
+        py::gil_scoped_release release;
+        #pragma omp parallel for schedule(static)
+        for (py::ssize_t i = 0; i < n; ++i)
+            lanfear::toroidal_q(d[i], m_max, qp + i * width, dqp + i * width,
+                                d2qp + i * width);
+    }
+    return py::make_tuple(q, dq, d2q);
+}
+
+// Ring kernel g_m = Q_{m-1/2}(chi)/sqrt(R R_s) and its R, z, R-z derivatives
+// for each (R, z, R_s, z_s) quadruple.
+py::tuple ring_kernel_batch(CArray R, CArray z, CArray R_source, CArray z_source,
+                            double softening, int m_max) {
+    if (R.ndim() != 1 || z.ndim() != 1 || R_source.ndim() != 1 ||
+        z_source.ndim() != 1)
+        throw std::runtime_error("R, z, R_source, z_source must be 1-D");
+    const py::ssize_t n = R.shape(0);
+    if (z.shape(0) != n || R_source.shape(0) != n || z_source.shape(0) != n)
+        throw std::runtime_error("R, z, R_source, z_source must have equal length");
+    if (m_max < 0) throw std::runtime_error("m_max must be >= 0");
+    const py::ssize_t width = m_max + 1;
+    py::array_t<double> g({n, width}), g_R({n, width}), g_z({n, width}),
+        g_Rz({n, width});
+    const double *Rp = R.data(), *zp = z.data(), *Rsp = R_source.data(),
+                 *zsp = z_source.data();
+    double *gp = g.mutable_data(), *gRp = g_R.mutable_data(),
+           *gzp = g_z.mutable_data(), *gRzp = g_Rz.mutable_data();
+    const double eps2 = softening * softening;
+    {
+        py::gil_scoped_release release;
+        #pragma omp parallel
+        {
+            std::vector<double> work(3 * static_cast<std::size_t>(width));
+            #pragma omp for schedule(static)
+            for (py::ssize_t i = 0; i < n; ++i) {
+                const py::ssize_t o = i * width;
+                lanfear::ring_kernel(Rp[i], zp[i], Rsp[i], zsp[i], eps2, m_max,
+                                     gp + o, gRp + o, gzp + o, gRzp + o,
+                                     work.data(), work.data() + width,
+                                     work.data() + 2 * width);
+            }
+        }
+    }
+    return py::make_tuple(g, g_R, g_z, g_Rz);
+}
+
 py::array_t<double> direct_potential_batch(CArray points, CArray source_pos,
                                            CArray source_mass,
                                            double softening) {
@@ -543,6 +604,19 @@ PYBIND11_MODULE(_core, m) {
           py::arg("z"), py::arg("a"), py::arg("b"));
     m.def("mn_density", &lanfear::mn_density, py::arg("R"), py::arg("z"),
           py::arg("a"), py::arg("b"));
+
+    m.def("toroidal_q", &toroidal_q_batch, py::arg("delta"), py::arg("m_max"),
+          "Toroidal functions Q_{m-1/2}(1 + delta), m = 0..m_max, for delta (N,) "
+          "> 0. Returns (q, dq, d2q), each (N, m_max + 1); dq and d2q are the "
+          "first and second derivatives with respect to chi = 1 + delta.");
+    m.def("ring_kernel", &ring_kernel_batch, py::arg("R"), py::arg("z"),
+          py::arg("R_source"), py::arg("z_source"), py::arg("softening"),
+          py::arg("m_max"),
+          "Plummer-softened ring kernel g_m = Q_{m-1/2}(chi) / sqrt(R R_source) "
+          "for equal-length (N,) arrays. Returns (g, g_R, g_z, g_Rz), each "
+          "(N, m_max + 1): the kernel and its derivatives with respect to the "
+          "field-point R, z and R-z. 1/sqrt(|x-x'|^2+eps^2) = (1/pi) sum_m eps_m "
+          "g_m cos(m dphi), eps_0 = 1, eps_m = 2.");
 
     m.def("direct_potential_batch", &direct_potential_batch, py::arg("points"),
           py::arg("source_pos"), py::arg("source_mass"), py::arg("softening"),

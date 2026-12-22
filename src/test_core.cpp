@@ -1,5 +1,6 @@
 // Standalone C++ sanity check (no python): sample a Hernquist sphere, build the
-// SCF expansion, and compare against the analytic Hernquist potential/force.
+// SCF expansion, and compare against the analytic Hernquist potential/force;
+// then check the ring Green's function (ring_kernel.hpp).
 // In G = M = a = 1 units the Hernquist model has
 //   Phi(r)   = -1 / (1 + r)
 //   |a_r|(r) =  1 / (1 + r)^2
@@ -10,7 +11,57 @@
 #include <random>
 #include <vector>
 
+#include "lanfear/ring_kernel.hpp"
 #include "lanfear/scf_potential.hpp"
+
+// Ring Green's function: (1) the azimuthal sum of the kernel reproduces the
+// softened inverse distance; (2) the upward and downward branches of
+// toroidal_q agree at the same chi.
+static bool check_ring_kernel() {
+    const int m_max = 80;
+    std::vector<double> g(m_max + 1), work(3 * (m_max + 1));
+    double max_sum_err = 0.0;
+    struct Pair { double R, z, phi, Rs, zs, phis, eps; };
+    const Pair pairs[] = {
+        {1.0, 0.0, 0.0, 2.0, 0.1, 0.7, 0.0},
+        {1.0, 0.2, 0.0, 1.3, -0.1, 2.5, 0.05},
+        {3.0, 1.0, 1.0, 0.5, 0.0, -1.0, 0.01},
+        {0.2, -0.5, 0.3, 4.0, 2.0, 3.0, 0.1},
+    };
+    for (const Pair& p : pairs) {
+        lanfear::ring_kernel(p.R, p.z, p.Rs, p.zs, p.eps * p.eps, m_max,
+                             g.data(), nullptr, nullptr, nullptr, work.data(),
+                             work.data() + m_max + 1,
+                             work.data() + 2 * (m_max + 1));
+        const double dphi = p.phi - p.phis;
+        double sum = g[0];
+        for (int m = 1; m <= m_max; ++m) sum += 2.0 * g[m] * std::cos(m * dphi);
+        sum /= M_PI;
+        const double dx = p.R * std::cos(p.phi) - p.Rs * std::cos(p.phis);
+        const double dy = p.R * std::sin(p.phi) - p.Rs * std::sin(p.phis);
+        const double dz = p.z - p.zs;
+        const double exact =
+            1.0 / std::sqrt(dx * dx + dy * dy + dz * dz + p.eps * p.eps);
+        max_sum_err = std::max(max_sum_err, std::abs(sum / exact - 1.0));
+    }
+
+    // At eta = eta_switch(mm), m_max = mm takes the upward branch and
+    // m_max = mm + 1 (smaller switch) the downward one: same chi, both branches.
+    double max_switch_err = 0.0;
+    for (int mm : {1, 2, 4, 8, 16, 32}) {
+        const double delta = std::cosh(lanfear::toroidal_eta_switch(mm)) - 1.0;
+        std::vector<double> q_up(mm + 1), q_down(mm + 2);
+        lanfear::toroidal_q(delta, mm, q_up.data());
+        lanfear::toroidal_q(delta, mm + 1, q_down.data());
+        for (int m = 0; m <= mm; ++m)
+            max_switch_err =
+                std::max(max_switch_err, std::abs(q_up[m] / q_down[m] - 1.0));
+    }
+    printf("ring kernel: azimuthal-sum relative error %.2e, "
+           "upward vs downward branch relative difference %.2e\n",
+           max_sum_err, max_switch_err);
+    return max_sum_err < 1e-12 && max_switch_err < 1e-10;
+}
 
 int main() {
     const int N = 200000;
@@ -59,7 +110,8 @@ int main() {
     printf("with off-centre BH at (0.5,0,0): a(0.55,0,0) = (%.4f, %.4f, %.4f)\n",
            a_near[0], a_near[1], a_near[2]);
 
-    const bool ok = (max_pot_err < 0.02) && (max_acc_err < 0.05);
+    const bool ring_ok = check_ring_kernel();
+    const bool ok = (max_pot_err < 0.02) && (max_acc_err < 0.05) && ring_ok;
     printf("%s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }
