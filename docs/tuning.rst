@@ -119,10 +119,27 @@ error is monopole-dominated, so an absolute cut would wrongly accept
 From Python, ``SCFPotential.truncation_convergence`` gives the same information as
 a ``TruncationSweep`` with a ``.plot()`` method.
 
+For an ``AzimuthalHarmonicPotential`` the grid is the azimuthal order ``m_max``
+and the number of radial nodes ``n_radial`` (vertical nodes scale with it):
+
+.. code-block:: bash
+
+   python scripts/sweep_truncation.py --file snap.hdf5 \
+       --potential azimuthal_harmonic --symmetry bisymmetric
+
+The recommendation is again convergence-relative, for the same reason: the
+median error is dominated by m = 0, which an absolute cut would accept alone.
+From Python, ``AzimuthalHarmonicPotential.truncation_convergence`` returns a
+``HarmonicTruncationSweep``. ``m_max`` needs to reach the highest order with
+real structure; ``pot.harmonic_amplitudes().plot()`` shows which orders stand
+above the shot-noise level, and ``pot.bar_strength()`` gives the bar's strength,
+orientation and length.
+
 For a ``MultiComponentPotential``, each species is fit independently (see
 :doc:`potentials`), so tune orders per species: build that species' own subset
 (``ps.select(ps.species_mask("DM"))``) and sweep/validate it exactly as above
-before fixing the order used in ``scf_component``/``mn_basis_component``.
+before fixing the order used in ``scf_component``/``mn_basis_component``/
+``azimuthal_harmonic_component``.
 
 Choosing the integration length
 -------------------------------

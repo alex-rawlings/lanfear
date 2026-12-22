@@ -28,8 +28,9 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Optional, Tuple, Union
+from typing import Optional, Sequence, Tuple, Union
 
+import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial import cKDTree
 
@@ -103,6 +104,359 @@ DEFAULT_SOFTENING_FACTOR = 0.25
 #: encloses. An exterior multipole cannot represent mass beyond the grid, so the
 #: grid should contain nearly all of it.
 DEFAULT_EXTENT_PERCENTILE = 99.9
+
+
+@dataclass
+class HarmonicAmplitudes:
+    """Azimuthal Fourier amplitudes and phases of a particle distribution.
+
+    In each cylindrical annulus, with ``c_m = sum_k m_k exp(i m phi_k)``,
+    ``amplitude = |c_m| / c_0`` (the standard bar-strength measure A_m / A_0) and
+    ``phase = arg(c_m) / m``: the azimuth of the m-fold density maximum, in
+    ``(-pi/m, pi/m]``. Shot noise alone gives amplitudes of about ``noise =
+    sqrt(sum m_k^2) / sum m_k`` (the rms for random azimuths), so amplitudes
+    several times ``noise`` are real structure.
+
+    Parameters
+    ----------
+    edges : numpy.ndarray
+        (n_bins + 1,) annulus edges in cylindrical radius (physical units).
+    radius : numpy.ndarray
+        (n_bins,) mass-weighted mean radius of each annulus (the geometric
+        centre when an annulus is empty).
+    m_values : numpy.ndarray
+        (n_m,) azimuthal orders.
+    amplitude : numpy.ndarray
+        (n_bins, n_m) A_m / A_0 (NaN in empty annuli).
+    phase : numpy.ndarray
+        (n_bins, n_m) phase of each order in radians (NaN in empty annuli).
+    noise : numpy.ndarray
+        (n_bins,) expected amplitude of pure shot noise.
+    n_particles : numpy.ndarray
+        (n_bins,) particles in each annulus.
+    """
+
+    edges: np.ndarray
+    radius: np.ndarray
+    m_values: np.ndarray
+    amplitude: np.ndarray
+    phase: np.ndarray
+    noise: np.ndarray
+    n_particles: np.ndarray
+
+    def of(self, m: int) -> Tuple[np.ndarray, np.ndarray]:
+        """Amplitude and phase profiles of one order.
+
+        Parameters
+        ----------
+        m : int
+            Azimuthal order (one of :attr:`m_values`).
+
+        Returns
+        -------
+        amplitude, phase : numpy.ndarray
+            (n_bins,) A_m / A_0 and phase (radians).
+        """
+        matches = np.flatnonzero(self.m_values == m)
+        if len(matches) == 0:
+            raise ValueError(f"m = {m} was not measured (have {list(self.m_values)})")
+        return self.amplitude[:, matches[0]], self.phase[:, matches[0]]
+
+    def plot(self, axes=None, m_values: Optional[Sequence[int]] = None):
+        """Plot amplitude and phase against radius, one line per order.
+
+        Parameters
+        ----------
+        axes : pair of matplotlib.axes.Axes, optional
+            ``(ax_amplitude, ax_phase)``. A new 1x2 figure is created if omitted.
+        m_values : sequence of int, optional
+            Orders to plot (default all).
+
+        Returns
+        -------
+        axes : numpy.ndarray of matplotlib.axes.Axes
+            The ``(ax_amplitude, ax_phase)`` axes drawn on.
+        """
+        if axes is None:
+            _, axes = plt.subplots(1, 2, figsize=(10, 4))
+        ax_amplitude, ax_phase = axes
+        for m in self.m_values if m_values is None else m_values:
+            amplitude, phase = self.of(int(m))
+            (line,) = ax_amplitude.plot(
+                self.radius, amplitude, "o-", ms=3, label=f"$m={m}$"
+            )
+            ax_phase.plot(
+                self.radius, np.degrees(phase), "o-", ms=3, color=line.get_color()
+            )
+        ax_amplitude.plot(self.radius, self.noise, "k--", lw=1, label="shot noise")
+        ax_amplitude.set_xscale("log")
+        ax_amplitude.set_xlabel("$R$")
+        ax_amplitude.set_ylabel("$A_m / A_0$")
+        ax_amplitude.legend()
+        ax_phase.set_xscale("log")
+        ax_phase.set_xlabel("$R$")
+        ax_phase.set_ylabel(r"$\phi_m$ [deg]")
+        ax_amplitude.figure.tight_layout()
+        return np.asarray([ax_amplitude, ax_phase], dtype=object)
+
+
+def harmonic_amplitudes(
+    pos: np.ndarray,
+    mass: np.ndarray,
+    edges: np.ndarray,
+    m_values: Sequence[int] = (1, 2, 3, 4, 5, 6),
+    z_max: Optional[float] = None,
+) -> HarmonicAmplitudes:
+    """Azimuthal Fourier amplitudes of particles in cylindrical annuli.
+
+    The azimuth is measured about the z-axis of ``pos`` (after
+    :meth:`~lanfear.ParticleSystem.prepare`, the short axis or spin axis).
+
+    Parameters
+    ----------
+    pos : numpy.ndarray
+        (N, 3) positions.
+    mass : numpy.ndarray
+        (N,) masses.
+    edges : numpy.ndarray
+        (n_bins + 1,) increasing annulus edges in cylindrical radius.
+    m_values : sequence of int, optional
+        Azimuthal orders (>= 1) to measure.
+    z_max : float, optional
+        Only use particles with ``|z| < z_max`` (e.g. to exclude a halo).
+
+    Returns
+    -------
+    amplitudes : HarmonicAmplitudes
+        Amplitude, phase and shot-noise level per annulus and order.
+    """
+    edges = np.asarray(edges, dtype=float)
+    if edges.ndim != 1 or len(edges) < 2 or np.any(np.diff(edges) <= 0):
+        raise ValueError("edges must be an increasing 1-D array of >= 2 radii")
+    m_values = np.asarray(m_values, dtype=int)
+    if np.any(m_values < 1):
+        raise ValueError("m_values must be >= 1")
+    pos = np.asarray(pos, dtype=float)
+    mass = np.asarray(mass, dtype=float)
+    if z_max is not None:
+        keep = np.abs(pos[:, 2]) < z_max
+        pos, mass = pos[keep], mass[keep]
+    R = np.hypot(pos[:, 0], pos[:, 1])
+    azimuth = np.arctan2(pos[:, 1], pos[:, 0])
+    which = np.digitize(R, edges) - 1  # annulus index; outside -> -1 or n_bins
+    n_bins = len(edges) - 1
+    inside = (which >= 0) & (which < n_bins)
+    which, R, azimuth, mass = which[inside], R[inside], azimuth[inside], mass[inside]
+
+    c0 = np.bincount(which, weights=mass, minlength=n_bins)
+    m2 = np.bincount(which, weights=mass**2, minlength=n_bins)
+    counts = np.bincount(which, minlength=n_bins)
+    mean_R = np.bincount(which, weights=mass * R, minlength=n_bins)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        radius = np.where(c0 > 0, mean_R / c0, 0.5 * (edges[:-1] + edges[1:]))
+        noise = np.where(c0 > 0, np.sqrt(m2) / c0, np.nan)
+    amplitude = np.full((n_bins, len(m_values)), np.nan)
+    phase = np.full((n_bins, len(m_values)), np.nan)
+    filled = c0 > 0
+    for j, m in enumerate(m_values):
+        re = np.bincount(which, weights=mass * np.cos(m * azimuth), minlength=n_bins)
+        im = np.bincount(which, weights=mass * np.sin(m * azimuth), minlength=n_bins)
+        amplitude[filled, j] = np.hypot(re, im)[filled] / c0[filled]
+        phase[filled, j] = np.arctan2(im, re)[filled] / m
+    return HarmonicAmplitudes(
+        edges=edges,
+        radius=radius,
+        m_values=m_values,
+        amplitude=amplitude,
+        phase=phase,
+        noise=noise,
+        n_particles=counts,
+    )
+
+
+@dataclass(frozen=True)
+class BarStrength:
+    """Strength, orientation and extent of the m = 2 (bar) structure.
+
+    Parameters
+    ----------
+    strength : float
+        Maximum of A_2 / A_0 over radius.
+    radius : float
+        Radius of that maximum (physical units).
+    phase : float
+        m = 2 phase at that radius (radians): the bar's major-axis azimuth.
+    phase_constant_radius : float
+        Outermost radius, moving out from :attr:`radius`, up to which the m = 2
+        phase stays within the tolerance of :attr:`phase` -- the extent of a
+        rigid bar, before the phase twists into spiral arms or noise.
+    half_maximum_radius : float
+        Radius beyond :attr:`radius` where A_2 / A_0 first falls below half of
+        :attr:`strength` (linearly interpolated); another common bar-length
+        measure. NaN if it never does inside the annuli.
+    significant : bool
+        Whether :attr:`strength` exceeds ``significance`` times the shot-noise
+        level there. If not, there is no measurable bar and the radii are not
+        meaningful.
+    amplitudes : HarmonicAmplitudes
+        The m = 2 profile the measures were taken from.
+    """
+
+    strength: float
+    radius: float
+    phase: float
+    phase_constant_radius: float
+    half_maximum_radius: float
+    significant: bool
+    amplitudes: HarmonicAmplitudes
+
+
+def bar_strength(
+    amplitudes: HarmonicAmplitudes,
+    phase_tolerance: float = 10.0,
+    significance: float = 3.0,
+) -> BarStrength:
+    """Bar strength and extent from an m = 2 amplitude profile.
+
+    Parameters
+    ----------
+    amplitudes : HarmonicAmplitudes
+        Must include m = 2.
+    phase_tolerance : float, optional
+        Largest deviation (degrees) of the m = 2 phase from its value at the
+        amplitude maximum that still counts as the same (rigid) bar.
+    significance : float, optional
+        How many times the shot-noise level the maximum must reach to count as
+        a bar.
+
+    Returns
+    -------
+    bar : BarStrength
+        Strength, orientation and two extent measures.
+    """
+    amplitude, phase = amplitudes.of(2)
+    if np.all(np.isnan(amplitude)):
+        raise ValueError("no particles in any annulus")
+    peak = int(np.nanargmax(amplitude))
+    strength = float(amplitude[peak])
+    reference = phase[peak]
+    # Phase differences of an m = 2 pattern are defined modulo pi.
+    tolerance = np.radians(phase_tolerance)
+    phase_constant = amplitudes.radius[peak]
+    for i in range(peak + 1, len(amplitude)):
+        if np.isnan(phase[i]):
+            break
+        difference = (phase[i] - reference + 0.5 * np.pi) % np.pi - 0.5 * np.pi
+        if abs(difference) > tolerance:
+            break
+        phase_constant = amplitudes.radius[i]
+    half_maximum = np.nan
+    for i in range(peak + 1, len(amplitude)):
+        if amplitude[i] < 0.5 * strength:
+            r0, r1 = amplitudes.radius[i - 1], amplitudes.radius[i]
+            a0, a1 = amplitude[i - 1], amplitude[i]
+            half_maximum = float(r0 + (0.5 * strength - a0) * (r1 - r0) / (a1 - a0))
+            break
+    return BarStrength(
+        strength=strength,
+        radius=float(amplitudes.radius[peak]),
+        phase=float(reference),
+        phase_constant_radius=float(phase_constant),
+        half_maximum_radius=half_maximum,
+        significant=bool(strength > significance * amplitudes.noise[peak]),
+        amplitudes=amplitudes,
+    )
+
+
+#: m = 1 amplitude (A_1 / A_0 inside the half-mass radius) above which a
+#: symmetry that drops odd orders warns, provided it is also well above noise.
+LOPSIDEDNESS_WARNING = 0.05
+
+
+def _warn_discarded_lopsidedness(
+    pos: np.ndarray, mass: np.ndarray, symmetry: str
+) -> None:
+    """Warn if a symmetry drops odd orders from particles with real m = 1 structure.
+
+    Measured inside the half-mass cylindrical radius, where a centring error
+    shows most. Significant m = 1 there is either genuine lopsidedness or a
+    centre offset; an even-m symmetry discards it either way.
+    """
+    R = np.hypot(pos[:, 0], pos[:, 1])
+    order = np.argsort(R)
+    half_mass = R[order[np.searchsorted(np.cumsum(mass[order]), 0.5 * mass.sum())]]
+    amplitudes = harmonic_amplitudes(pos, mass, np.array([0.0, half_mass]), (1,))
+    a1 = float(amplitudes.amplitude[0, 0])
+    noise = float(amplitudes.noise[0])
+    if a1 > LOPSIDEDNESS_WARNING and a1 > 5.0 * noise:
+        logger.warning(
+            f"symmetry={symmetry!r} drops odd azimuthal orders, but inside the "
+            f"half-mass radius the particles have A_1/A_0 = {a1:.3f} ({a1 / noise:.0f}x "
+            f"shot noise): real lopsidedness, or a centring offset. Check the centre "
+            f"(ParticleSystem.prepare), or fit with a symmetry that keeps odd orders."
+        )
+
+
+@dataclass
+class HarmonicTruncationSweep:
+    """Validation error vs azimuthal order and grid size (a convergence sweep).
+
+    The azimuthal-harmonic counterpart of :class:`~lanfear.TruncationSweep`:
+    ``m_max`` is varied at the largest ``n_radial``, and ``n_radial`` (with the
+    number of vertical nodes scaled in proportion) at the largest ``m_max``. The
+    error should flatten once the expansion resolves the field; continued
+    improvement means more orders or nodes are needed.
+
+    Parameters
+    ----------
+    m_max_values : numpy.ndarray
+        Azimuthal orders tested (at ``n_radial = n_radial_at_m``).
+    n_radial_at_m : int
+        The ``n_radial`` used for the ``m_max`` sweep.
+    median_error_vs_m : numpy.ndarray
+        Median relative error at each ``m_max``.
+    n_radial_values : numpy.ndarray
+        Radial node counts tested (at ``m_max = m_max_at_n``).
+    m_max_at_n : int
+        The ``m_max`` used for the ``n_radial`` sweep.
+    median_error_vs_n : numpy.ndarray
+        Median relative error at each ``n_radial``.
+    """
+
+    m_max_values: np.ndarray
+    n_radial_at_m: int
+    median_error_vs_m: np.ndarray
+    n_radial_values: np.ndarray
+    m_max_at_n: int
+    median_error_vs_n: np.ndarray
+
+    def plot(self, axes=None):
+        """Plot the median validation error against ``m_max`` and ``n_radial``.
+
+        Parameters
+        ----------
+        axes : pair of matplotlib.axes.Axes, optional
+            The ``(ax_m, ax_n)`` axes to draw into. A new 1x2 figure is created
+            if omitted.
+
+        Returns
+        -------
+        axes : numpy.ndarray of matplotlib.axes.Axes
+            The ``(ax_m, ax_n)`` axes drawn on.
+        """
+        if axes is None:
+            _, axes = plt.subplots(1, 2, figsize=(9, 4))
+        ax_m, ax_n = axes
+        ax_m.semilogy(self.m_max_values, self.median_error_vs_m, "o-")
+        ax_m.set_xlabel(r"$m_{\max}$")
+        ax_m.set_ylabel("median relative error")
+        ax_m.set_title(rf"$n_{{\rm radial}} = {self.n_radial_at_m}$")
+        ax_n.semilogy(self.n_radial_values, self.median_error_vs_n, "o-")
+        ax_n.set_xlabel(r"$n_{\rm radial}$")
+        ax_n.set_ylabel("median relative error")
+        ax_n.set_title(rf"$m_{{\max}} = {self.m_max_at_n}$")
+        ax_m.figure.tight_layout()
+        return np.asarray([ax_m, ax_n], dtype=object)
 
 
 class AzimuthalHarmonicPotential(_PotentialBase):
@@ -449,6 +803,9 @@ class AzimuthalHarmonicPotential(_PotentialBase):
         else:
             softening_ho = np.full(len(fit_pos), float(softening) / a_unit)
 
+        if sym.even_only:
+            _warn_discarded_lopsidedness(fit_pos, fit_mass, symmetry)
+
         t0 = time.perf_counter()
         core.fit_from_particles(
             np.ascontiguousarray(fit_pos),
@@ -494,6 +851,148 @@ class AzimuthalHarmonicPotential(_PotentialBase):
             "max": float(eps.max()),
             "n_particles": int(len(eps)),
         }
+
+    def harmonic_amplitudes(
+        self,
+        edges: Optional[np.ndarray] = None,
+        n_bins: int = 30,
+        m_values: Optional[Sequence[int]] = None,
+        z_max: Optional[float] = None,
+    ) -> HarmonicAmplitudes:
+        """Azimuthal Fourier amplitudes A_m / A_0 of the fitted particles' density.
+
+        Measured from the field particles in cylindrical annuli (see
+        :func:`harmonic_amplitudes`), not from the potential tables: the
+        density's harmonics are the standard bar and spiral strength measures,
+        and the potential's are smoother versions of them.
+
+        Parameters
+        ----------
+        edges : numpy.ndarray, optional
+            Annulus edges (physical units). Default ``n_bins`` log-spaced
+            annuli between the 1st and 99th percentiles of the cylindrical
+            radius.
+        n_bins : int, optional
+            Number of default annuli.
+        m_values : sequence of int, optional
+            Orders to measure (default 1..``m_max``, at least 1..2).
+        z_max : float, optional
+            Only use particles with ``|z| < z_max`` (physical units).
+
+        Returns
+        -------
+        amplitudes : HarmonicAmplitudes
+            Amplitude, phase and shot-noise level per annulus (radii physical).
+        """
+        pos = self._field_pos_ho * self.scale_radius
+        mass = self._field_mass_ho * self.field_mass
+        if edges is None:
+            R = np.hypot(pos[:, 0], pos[:, 1])
+            low, high = np.percentile(R[R > 0], [1, 99])
+            edges = np.geomspace(low, high, n_bins + 1)
+        if m_values is None:
+            m_values = range(1, max(self.m_max, 2) + 1)
+        return harmonic_amplitudes(pos, mass, edges, m_values, z_max)
+
+    def bar_strength(
+        self,
+        edges: Optional[np.ndarray] = None,
+        n_bins: int = 30,
+        z_max: Optional[float] = None,
+        phase_tolerance: float = 10.0,
+        significance: float = 3.0,
+    ) -> BarStrength:
+        """Strength, orientation and extent of the bar (m = 2) in the fitted particles.
+
+        Parameters
+        ----------
+        edges, n_bins, z_max
+            Annuli and vertical cut, as for :meth:`harmonic_amplitudes`.
+        phase_tolerance : float, optional
+            Phase deviation (degrees) that ends the rigid bar.
+        significance : float, optional
+            Multiple of the shot-noise level the maximum must exceed.
+
+        Returns
+        -------
+        bar : BarStrength
+            See :func:`bar_strength`.
+        """
+        amplitudes = self.harmonic_amplitudes(edges, n_bins, (2,), z_max)
+        return bar_strength(amplitudes, phase_tolerance, significance)
+
+    @classmethod
+    def truncation_convergence(
+        cls,
+        particles: ParticleSystem,
+        m_max_values: Sequence[int],
+        n_radial_values: Sequence[int],
+        G: float = DEFAULT_G,
+        build_kwargs: Optional[dict] = None,
+        **validate_kwargs,
+    ) -> HarmonicTruncationSweep:
+        """Validation-error-vs-truncation sweep (rebuilds the potential).
+
+        Rebuilds the potential over a range of azimuthal orders ``m_max`` (at
+        the largest ``n_radial``) and grid sizes ``n_radial`` (at the largest
+        ``m_max``), recording the median error against direct summation. The
+        number of vertical nodes scales with ``n_radial`` (in the ratio of the
+        defaults) unless ``build_kwargs`` fixes it. Each point is a full fit plus
+        :meth:`validate`, so keep the sweep modest (or pass ``subsample`` in
+        ``build_kwargs``).
+
+        Parameters
+        ----------
+        particles : ParticleSystem
+            The (prepared) system to fit.
+        m_max_values : sequence of int
+            Azimuthal orders to test.
+        n_radial_values : sequence of int
+            Radial node counts to test.
+        G : float, optional
+            Gravitational constant in the physical unit system.
+        build_kwargs : dict, optional
+            Further arguments for :meth:`from_particles` (e.g. ``symmetry``,
+            ``softening``, ``subsample``). ``progress`` defaults to False.
+        **validate_kwargs
+            Passed to :meth:`validate` (e.g. ``n_points``, ``sampling``,
+            ``seed``).
+
+        Returns
+        -------
+        sweep : HarmonicTruncationSweep
+            The median error along each of the two sweeps.
+        """
+        build = {"progress": False, **(build_kwargs or {})}
+        symmetry = SYMMETRIES[build.get("symmetry", "none")]
+        m_values = np.asarray(sorted(int(v) for v in m_max_values))
+        n_values = np.asarray(sorted(int(v) for v in n_radial_values))
+        m_ref, n_ref = int(m_values[-1]), int(n_values[-1])
+
+        def error(m_max: int, n_radial: int) -> float:
+            options = dict(build)
+            if "n_vertical" not in options:
+                per_side = round(DEFAULT_N_VERTICAL * n_radial / DEFAULT_N_RADIAL)
+                options["n_vertical"] = (
+                    per_side if symmetry.reflection_z else 2 * per_side - 1
+                )
+            potential = cls.from_particles(
+                particles, m_max=m_max, n_radial=n_radial, G=G, **options
+            )
+            return potential.validate(**validate_kwargs).median
+
+        logger.info(
+            f"Truncation sweep: m_max in {list(m_values)} (n_radial={n_ref}), "
+            f"n_radial in {list(n_values)} (m_max={m_ref})"
+        )
+        return HarmonicTruncationSweep(
+            m_max_values=m_values,
+            n_radial_at_m=n_ref,
+            median_error_vs_m=np.array([error(int(m), n_ref) for m in m_values]),
+            n_radial_values=n_values,
+            m_max_at_n=m_ref,
+            median_error_vs_n=np.array([error(m_ref, int(n)) for n in n_values]),
+        )
 
     # ---------------------------------------------------------- validation
     def validate(

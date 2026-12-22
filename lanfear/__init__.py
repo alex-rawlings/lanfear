@@ -38,7 +38,12 @@ from .mn_basis_potential import MiyamotoNagaiBasisPotential
 from .azimuthal_harmonic_potential import (
     SYMMETRIES,
     AzimuthalHarmonicPotential,
+    BarStrength,
+    HarmonicAmplitudes,
     HarmonicSymmetry,
+    HarmonicTruncationSweep,
+    bar_strength,
+    harmonic_amplitudes,
 )
 from .multi_component_potential import (
     ComponentInfo,
@@ -125,6 +130,11 @@ __all__ = [
     "MiyamotoNagaiBasisPotential",
     "AzimuthalHarmonicPotential",
     "HarmonicSymmetry",
+    "HarmonicAmplitudes",
+    "HarmonicTruncationSweep",
+    "BarStrength",
+    "harmonic_amplitudes",
+    "bar_strength",
     "SYMMETRIES",
     "MultiComponentPotential",
     "ComponentSpec",
