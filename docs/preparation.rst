@@ -184,6 +184,52 @@ Further properties:
    prof = ps.pattern_speed_profile(radii=[1, 2, 4, 8])  # Omega in radial shells
    prof["radius"], prof["pattern_speed"], prof["uncertainty"]
 
+**Barred discs: the harmonic method.** ``estimate_pattern_speed()`` assumes one
+rigid figure. In a barred disc the spiral arms beyond the bar usually rotate
+more slowly, and the tensor estimate then blends the two speeds.
+``prepare(pattern_speed_method="harmonic")`` instead measures the bar alone,
+about the short axis:
+
+.. code-block:: python
+
+   ps.prepare(pattern_speed_method="harmonic")   # the bar's speed (z only)
+
+   prof = ps.harmonic_pattern_speed(m=2)         # Omega_2 in cylindrical shells
+   prof.radius, prof.pattern_speed, prof.uncertainty, prof.amplitude, prof.noise
+   prof.plot()
+
+   bar = ps.bar_region()                         # what prepare() uses
+   bar.pattern_speed, bar.uncertainty, bar.plateau_radius, bar.phase_constant_radius
+
+``harmonic_pattern_speed(m)`` applies the same continuity idea to the density
+harmonic ``c_m = sum m w(R) exp(-i m phi)`` in smooth log-normal cylindrical
+shells: its exact rate of change from the velocities gives the m-fold pattern's
+speed ``Omega_m = -Im(dc_m/dt / c_m) / m`` and growth rate
+``Re(dc_m/dt / c_m)`` in each shell, with Poisson uncertainties. Where the
+amplitude ``A_m / A_0`` is not well above its shot-noise level there is no
+pattern and the speed means nothing (``prof.significant()``). A bar gives a
+plateau of constant ``Omega_2``, slower arms a lower ``Omega_2`` beyond it.
+
+``bar_region()`` reads the bar off the m = 2 profile. From the shell where the
+amplitude peaks it moves outwards while ``Omega_2`` stays the bar's (the
+**plateau radius**) and, separately, while the m = 2 phase stays constant (the
+**phase-constant radius**). Arms that start at the bar's end at its speed extend
+the plateau but twist the phase, so both are reported. The bar's speed is the
+mean over the plateau shells at or inside the amplitude peak: further out the
+shells overlap the arms (on a synthetic bar with arms at half its speed, using
+them biased the speed low by ~5%). Its uncertainty is the smallest shell's,
+scaled up by the shells' excess scatter, if any.
+
+With the harmonic method ``ps.pattern_speed`` is ``(0, 0, Omega_bar)`` and
+``ps.pattern_speed_sigma`` is ``(NaN, NaN, sigma)``: only the z component is
+measured. Without a significant rotating m = 2 pattern the pattern speed is
+zero. A dark-matter halo with no m = 2 structure only adds noise. To measure
+the stars alone, do it after ``prepare()`` (so in the aligned frame) and assign
+the result to the potential::
+
+   bar = ps.bar_region(species="STAR")
+   pot.pattern_speed = [0.0, 0.0, bar.pattern_speed]   # aligned frame
+
 **Integration.** Orbits are always integrated in the inertial frame, in the
 rotating potential ``Phi(R(t)^T x)``, so a zero pattern speed runs the very
 same code as a static potential. Every orbit quantity is measured in the

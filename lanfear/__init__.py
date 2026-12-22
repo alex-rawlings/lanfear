@@ -31,7 +31,12 @@ fit each species its own basis with :class:`MultiComponentPotential`::
 from ._logging import configure as _configure, get_logger, set_verbosity
 from ._package_info import print_package_info
 from . import _core
-from .particle_system import Frame, ParticleSystem
+from .particle_system import (
+    BarRegion,
+    Frame,
+    HarmonicPatternSpeed,
+    ParticleSystem,
+)
 from .binary import BinaryProperties, binary_properties, influence_radius
 from .scf_potential import SCFPotential, TruncationSweep, ValidationResult
 from .mn_basis_potential import MiyamotoNagaiBasisPotential
@@ -113,6 +118,8 @@ _configure()
 
 __all__ = [
     "ParticleSystem",
+    "HarmonicPatternSpeed",
+    "BarRegion",
     "Frame",
     "SpinReference",
     "ProfileReference",

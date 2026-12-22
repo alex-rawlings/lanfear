@@ -733,6 +733,202 @@ def _rotate_uncertainty(rotation: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     return np.sqrt(terms.sum(axis=1))
 
 
+@dataclass
+class HarmonicPatternSpeed:
+    """Pattern speed of one azimuthal harmonic of the density, shell by shell.
+
+    From :meth:`ParticleSystem.harmonic_pattern_speed`. In each smooth
+    cylindrical shell ``w(R)``, the harmonic ``c_m = sum mu w e^{-i m phi}`` and
+    its exact rate of change (from the velocities) give the angular speed and
+    growth rate of the m-fold pattern there.
+
+    Parameters
+    ----------
+    m : int
+        Azimuthal order.
+    radius : numpy.ndarray
+        (n,) shell radii (physical units, cylindrical).
+    pattern_speed : numpy.ndarray
+        (n,) angular speed ``Omega_m`` of the m-fold pattern about +z
+        (physical units; positive is counter-clockwise seen from +z).
+    uncertainty : numpy.ndarray
+        (n,) Poisson 1-sigma uncertainty of ``pattern_speed``.
+    growth_rate : numpy.ndarray
+        (n,) ``d ln |c_m| / dt``: positive while the pattern strengthens.
+    growth_uncertainty : numpy.ndarray
+        (n,) its Poisson 1-sigma uncertainty.
+    amplitude : numpy.ndarray
+        (n,) windowed ``|c_m| / c_0`` (A_m / A_0 in the shell).
+    noise : numpy.ndarray
+        (n,) amplitude expected from shot noise alone. Where ``amplitude`` is
+        not well above it the pattern, and so its speed, is not defined.
+    phase : numpy.ndarray
+        (n,) azimuth of the m-fold density maximum (radians, in
+        ``(-pi/m, pi/m]``).
+    n_particles : numpy.ndarray
+        (n,) particles with non-negligible weight in each shell.
+    """
+
+    m: int
+    radius: np.ndarray
+    pattern_speed: np.ndarray
+    uncertainty: np.ndarray
+    growth_rate: np.ndarray
+    growth_uncertainty: np.ndarray
+    amplitude: np.ndarray
+    noise: np.ndarray
+    phase: np.ndarray
+    n_particles: np.ndarray
+
+    def significant(self, significance: float = 3.0) -> np.ndarray:
+        """Shells whose pattern stands above shot noise (``amplitude > significance * noise``)."""
+        return np.isfinite(self.pattern_speed) & (
+            self.amplitude > significance * self.noise
+        )
+
+    def plot(self, axes=None, significance: float = 3.0):
+        """Plot the pattern speed (with errors) and the amplitude against radius.
+
+        Shells below ``significance`` times the noise are drawn hollow.
+
+        Parameters
+        ----------
+        axes : pair of matplotlib.axes.Axes, optional
+            ``(ax_speed, ax_amplitude)``. A new 1x2 figure is created if omitted.
+        significance : float, optional
+            Threshold for drawing a shell filled.
+
+        Returns
+        -------
+        axes : numpy.ndarray of matplotlib.axes.Axes
+        """
+        import matplotlib.pyplot as plt
+
+        if axes is None:
+            _, axes = plt.subplots(1, 2, figsize=(10, 4))
+        ax_speed, ax_amplitude = axes
+        good = self.significant(significance)
+        for mask, face in ((good, None), (~good, "none")):
+            ax_speed.errorbar(
+                self.radius[mask],
+                self.pattern_speed[mask],
+                yerr=self.uncertainty[mask],
+                fmt="o",
+                mfc=face,
+                color="C0",
+                capsize=2,
+            )
+        ax_speed.set_xscale("log")
+        ax_speed.set_xlabel("$R$")
+        ax_speed.set_ylabel(rf"$\Omega_{{{self.m}}}$")
+        ax_amplitude.plot(self.radius, self.amplitude, "o-", label=f"$A_{self.m}/A_0$")
+        ax_amplitude.plot(self.radius, self.noise, "k--", lw=1, label="shot noise")
+        ax_amplitude.set_xscale("log")
+        ax_amplitude.set_xlabel("$R$")
+        ax_amplitude.legend()
+        ax_speed.figure.tight_layout()
+        return np.asarray([ax_speed, ax_amplitude], dtype=object)
+
+
+@dataclass
+class BarRegion:
+    """The bar's pattern speed and extent from the m = 2 pattern-speed profile.
+
+    From :meth:`ParticleSystem.bar_region`.
+
+    Parameters
+    ----------
+    pattern_speed : float
+        The bar's angular speed about +z (physical units): the
+        inverse-variance mean of ``Omega_2`` over the plateau shells at or
+        inside the amplitude peak, where the bar dominates. Shells further out
+        overlap the (usually slower) spiral arms beyond the bar's end.
+    uncertainty : float
+        Its 1-sigma uncertainty: the smallest single-shell uncertainty among
+        those shells (the shells overlap, so combining them as independent
+        would understate it), scaled up by ``sqrt(chi^2 / dof)`` of the shells
+        about the mean when they disagree by more than their errors allow (so
+        a residual trend with radius shows up here).
+    plateau_radius : float
+        Outermost radius, moving out from the m = 2 amplitude maximum, where
+        ``Omega_2`` still agrees with the bar's -- the end of the rigidly
+        rotating region (beyond it, spiral arms rotate more slowly).
+    phase_constant_radius : float
+        Outermost radius, moving out from the maximum, where the m = 2 phase
+        stays within the tolerance -- the geometric end of the bar.
+    peak_radius : float
+        Radius of the m = 2 amplitude maximum.
+    strength : float
+        Windowed A_2 / A_0 there.
+    significant : bool
+        Whether a bar was detected: the maximum stands above shot noise and the
+        pattern speed above its uncertainty (both by ``significance``). If not,
+        the other fields are not meaningful.
+    profile : HarmonicPatternSpeed
+        The profile the region was read from.
+    """
+
+    pattern_speed: float
+    uncertainty: float
+    plateau_radius: float
+    phase_constant_radius: float
+    peak_radius: float
+    strength: float
+    significant: bool
+    profile: HarmonicPatternSpeed
+
+
+def _harmonic_shell(
+    R: np.ndarray,
+    azimuth: np.ndarray,
+    v_R: np.ndarray,
+    v_phi: np.ndarray,
+    mass: np.ndarray,
+    window: np.ndarray,
+    window_slope: np.ndarray,
+    m: int,
+) -> Tuple[float, float, float, float, float, float, float, int]:
+    """Pattern speed and growth of the m-th harmonic in one smooth shell.
+
+    With ``c = sum mu w e^{-i m phi}``, the exact rate of change is
+    ``dc/dt = sum mu [w' v_R - i m w v_phi / R] e^{-i m phi}``. For a pattern
+    rotating rigidly at ``Omega`` and growing at ``gamma``,
+    ``dc/dt / c = gamma - i m Omega``. Each particle's share of
+    ``dc/dt / c`` gives the Poisson uncertainties. No particle is selected by
+    its velocity and the window is smooth, so (as for
+    :func:`_windowed_pattern_speed`) the rotating-frame flux averages away.
+
+    Returns
+    -------
+    omega, sigma_omega, growth, sigma_growth, amplitude, noise, phase : float
+    n : int
+    """
+    keep = (window > 1e-10) & (R > 0)
+    n = int(np.sum(keep))
+    if n < 10:
+        nan = float("nan")
+        return nan, nan, nan, nan, nan, nan, nan, n
+    R, azimuth, v_R, v_phi = R[keep], azimuth[keep], v_R[keep], v_phi[keep]
+    mw = mass[keep] * window[keep]
+    phase_factor = np.exp(-1j * m * azimuth)
+    c = np.sum(mw * phase_factor)
+    c0 = mw.sum()
+    rate = mass[keep] * (window_slope[keep] * v_R - 1j * m * window[keep] * v_phi / R)
+    share = rate * phase_factor / c  # each particle's share of dc/dt / c
+    omega_k = -share.imag / m
+    growth_k = share.real
+    return (
+        float(omega_k.sum()),
+        float(np.sqrt(n * np.var(omega_k, ddof=1))),
+        float(growth_k.sum()),
+        float(np.sqrt(n * np.var(growth_k, ddof=1))),
+        float(abs(c) / c0),
+        float(np.sqrt(np.sum(mw**2)) / c0),
+        float(-np.angle(c) / m),
+        n,
+    )
+
+
 @dataclass(frozen=True, eq=False)
 class Frame:
     """The analysis frame of a :class:`ParticleSystem`, relative to its input.
@@ -2156,12 +2352,194 @@ class ParticleSystem:
             "n_particles": counts,
         }
 
+    def harmonic_pattern_speed(
+        self,
+        m: int = 2,
+        radii=None,
+        width: float = 0.35,
+        species=None,
+    ) -> HarmonicPatternSpeed:
+        """Angular speed of the m-fold density pattern in cylindrical shells.
+
+        A single-snapshot estimator in the spirit of Dehnen, Semczuk &
+        Schoenrich (2023): in each smooth log-normal shell
+        ``w(R) = exp(-ln(R / R_s)^2 / (2 width^2))`` the density harmonic
+        ``c_m = sum mu w e^{-i m phi}`` and its exact rate of change from the
+        particle velocities give the pattern's speed and growth rate,
+
+            Omega_m = -Im(dc_m/dt / c_m) / m,   growth = Re(dc_m/dt / c_m).
+
+        Unlike :meth:`estimate_pattern_speed` (one rigid figure, any axis) it is
+        measured shell by shell about the z-axis, so it separates a bar
+        (Omega_2 flat across it) from slower spiral arms beyond. It assumes
+        the pattern rotates about z (after :meth:`prepare`, the short axis).
+        Where the amplitude is not well above shot noise there is no pattern
+        and the speed is meaningless; see :meth:`HarmonicPatternSpeed.significant`.
+
+        Parameters
+        ----------
+        m : int, optional
+            Azimuthal order (default 2, a bar or two-armed spiral).
+        radii : array-like of float, optional
+            Shell radii (physical length units). Default: shells spaced by 0.25
+            in ln R between the 5th and 95th percentiles of the cylindrical
+            radius.
+        width : float, optional
+            Shell width in ln R (default 0.35, as :meth:`pattern_speed_profile`).
+        species : str or sequence of str, optional
+            Species to use (default every field particle). A dark-matter halo
+            with no m-fold structure only adds noise; select the disc species
+            to avoid it.
+
+        Returns
+        -------
+        profile : HarmonicPatternSpeed
+            Speed, growth, amplitude, noise and phase per shell.
+        """
+        if m < 1:
+            raise ValueError(f"m must be >= 1, got {m}")
+        system = (
+            self.field
+            if species is None
+            else self.select(self.species_mask(*np.atleast_1d(species)))
+        )
+        pos, vel, mass = system.pos, system.vel, system.mass
+        R = np.hypot(pos[:, 0], pos[:, 1])
+        if radii is None:
+            low, high = np.percentile(R[R > 0], [5, 95])
+            n_shells = max(2, int(np.ceil(np.log(high / low) / 0.25)) + 1)
+            radii = np.geomspace(low, high, n_shells)
+        radii = np.atleast_1d(np.asarray(radii, dtype=np.float64))
+        azimuth = np.arctan2(pos[:, 1], pos[:, 0])
+        safe_R = np.where(R > 0, R, 1.0)
+        v_R = (pos[:, 0] * vel[:, 0] + pos[:, 1] * vel[:, 1]) / safe_R
+        v_phi = (pos[:, 0] * vel[:, 1] - pos[:, 1] * vel[:, 0]) / safe_R
+        log_R = np.log(np.where(R > 0, R, np.nan))
+
+        columns = np.full((len(radii), 7), np.nan)
+        counts = np.zeros(len(radii), dtype=np.int64)
+        for s, radius in enumerate(radii):
+            offset = (log_R - np.log(radius)) / width
+            window = np.nan_to_num(np.exp(-0.5 * offset**2))
+            slope = np.nan_to_num(-offset / (width * R) * window)
+            *values, counts[s] = _harmonic_shell(
+                R, azimuth, v_R, v_phi, mass, window, slope, m
+            )
+            columns[s] = values
+        return HarmonicPatternSpeed(
+            m=m,
+            radius=radii,
+            pattern_speed=columns[:, 0],
+            uncertainty=columns[:, 1],
+            growth_rate=columns[:, 2],
+            growth_uncertainty=columns[:, 3],
+            amplitude=columns[:, 4],
+            noise=columns[:, 5],
+            phase=columns[:, 6],
+            n_particles=counts,
+        )
+
+    def bar_region(
+        self,
+        radii=None,
+        width: float = 0.2,
+        species=None,
+        speed_tolerance: float = 0.1,
+        phase_tolerance: float = 10.0,
+        significance: float = 3.0,
+    ) -> BarRegion:
+        """The bar's pattern speed and extent from the m = 2 pattern-speed profile.
+
+        Starting from the shell where the m = 2 amplitude peaks, moves outwards
+        while the shells still rotate with the bar: ``Omega_2`` within the
+        larger of ``significance`` times the combined uncertainty and
+        ``speed_tolerance`` times the bar's speed (the plateau), and the m = 2
+        phase within ``phase_tolerance`` degrees (the phase-constant radius).
+        Both radii are reported: they coincide for a bar that ends cleanly,
+        while spiral arms that start at the bar's end at its speed extend the
+        plateau but twist the phase. The bar's speed is the inverse-variance
+        mean of ``Omega_2`` over the plateau shells at or inside the peak:
+        A_2 usually peaks before the bar's end, and shells outside the peak
+        overlap the spiral arms (on a synthetic bar with arms at half its
+        speed, using them biased the speed low by ~5%).
+
+        Parameters
+        ----------
+        radii, species
+            As for :meth:`harmonic_pattern_speed` (with ``m = 2``).
+        width : float, optional
+            Shell width in ln R (default 0.2, narrower than for
+            :meth:`harmonic_pattern_speed` to limit leakage from the arms).
+        speed_tolerance : float, optional
+            Fractional speed difference still counted as the bar's.
+        phase_tolerance : float, optional
+            Phase difference (degrees) still counted as the bar's.
+        significance : float, optional
+            Multiple of the shot noise (amplitude) and of the uncertainty
+            (speed) required.
+
+        Returns
+        -------
+        region : BarRegion
+            Pattern speed, its uncertainty, the two radii and the profile.
+        """
+        profile = self.harmonic_pattern_speed(2, radii, width, species)
+        good = profile.significant(significance) & np.isfinite(profile.uncertainty)
+        nan = float("nan")
+        if not good.any():
+            return BarRegion(nan, nan, nan, nan, nan, nan, False, profile)
+        peak = int(np.flatnonzero(good)[np.argmax(profile.amplitude[good])])
+        omega, sigma = profile.pattern_speed, profile.uncertainty
+
+        def same_speed(i: int) -> bool:
+            allowed = max(
+                significance * np.hypot(sigma[i], sigma[peak]),
+                speed_tolerance * abs(omega[peak]),
+            )
+            return bool(good[i] and abs(omega[i] - omega[peak]) <= allowed)
+
+        plateau = [peak]
+        for step in (1, -1):
+            i = peak + step
+            while 0 <= i < len(omega) and same_speed(i):
+                plateau.append(i)
+                i += step
+        plateau = np.array(sorted(plateau))
+        inner = plateau[plateau <= peak]
+        weights = 1.0 / sigma[inner] ** 2
+        bar_speed = float(np.sum(weights * omega[inner]) / np.sum(weights))
+        bar_sigma = float(np.min(sigma[inner]))
+        if len(inner) > 1:
+            reduced_chi2 = np.sum(weights * (omega[inner] - bar_speed) ** 2) / (
+                len(inner) - 1
+            )
+            bar_sigma *= float(np.sqrt(max(1.0, reduced_chi2)))
+
+        tolerance = np.radians(phase_tolerance)
+        phase_end = peak
+        for i in range(peak + 1, len(omega)):
+            twist = (profile.phase[i] - profile.phase[peak] + 0.5 * np.pi) % np.pi
+            if not good[i] or abs(twist - 0.5 * np.pi) > tolerance:
+                break
+            phase_end = i
+        return BarRegion(
+            pattern_speed=bar_speed,
+            uncertainty=bar_sigma,
+            plateau_radius=float(profile.radius[plateau[-1]]),
+            phase_constant_radius=float(profile.radius[phase_end]),
+            peak_radius=float(profile.radius[peak]),
+            strength=float(profile.amplitude[peak]),
+            significant=bool(abs(bar_speed) > significance * bar_sigma),
+            profile=profile,
+        )
+
     def prepare(
         self,
         centre: str = "bh_all",
         check_figure_rotation: bool = True,
         pattern_speed="estimate",
         orient: Optional[str] = "auto",
+        pattern_speed_method: str = "tensor",
     ) -> None:
         """Recentre, align, estimate the scale radius and the pattern speed.
 
@@ -2203,6 +2581,14 @@ class ParticleSystem:
             Reference passed to :meth:`orient_axes` (default ``"auto"``: +z
             along the pattern speed if the figure rotates, else along the net
             spin). None leaves the axis signs arbitrary.
+        pattern_speed_method : {"tensor", "harmonic"}, optional
+            How ``pattern_speed="estimate"`` measures it. ``"tensor"`` (default)
+            uses :meth:`estimate_pattern_speed`: one rigid figure tumbling about
+            any axis, suited to ellipsoidal galaxies. ``"harmonic"`` uses
+            :meth:`bar_region`: the speed of the m = 2 pattern over the bar's
+            plateau, about the short axis, suited to a barred disc whose
+            spiral arms rotate more slowly. Its uncertainty is stored for the
+            z component only (x and y are NaN: not measured).
 
         Raises
         ------
@@ -2211,6 +2597,11 @@ class ParticleSystem:
             :meth:`recentre` finds no particles for ``centre`` (e.g. no black
             hole in the central sphere).
         """
+        if pattern_speed_method not in ("tensor", "harmonic"):
+            raise ValueError(
+                f"pattern_speed_method must be 'tensor' or 'harmonic', got "
+                f"{pattern_speed_method!r}"
+            )
         estimate = (
             isinstance(pattern_speed, str) and pattern_speed.lower() == "estimate"
         )
@@ -2223,7 +2614,24 @@ class ParticleSystem:
         rotation = self.align()
         self.estimate_scale_radius()
         sigma = None
-        if estimate:
+        if estimate and pattern_speed_method == "harmonic":
+            region = self.bar_region()
+            sigma = np.array([np.nan, np.nan, region.uncertainty])
+            if region.significant:
+                omega = np.array([0.0, 0.0, region.pattern_speed])
+                logger.info(
+                    f"Bar pattern speed {region.pattern_speed:.4g} +/- "
+                    f"{region.uncertainty:.2g} about z (m = 2 plateau out to "
+                    f"R = {region.plateau_radius:.3g}, phase constant to "
+                    f"R = {region.phase_constant_radius:.3g})"
+                )
+            else:
+                omega = np.zeros(3)
+                logger.info(
+                    "No significant rotating m = 2 pattern (bar) detected; "
+                    "pattern speed set to zero"
+                )
+        elif estimate:
             result = self.estimate_pattern_speed()
             omega = result["pattern_speed"]
             sigma = result["pattern_speed_uncertainty"]
