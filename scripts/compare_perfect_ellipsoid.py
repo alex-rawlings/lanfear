@@ -232,7 +232,7 @@ def main():
                 centre="bh_all" if has_bh else "shrinking_sphere",
                 pattern_speed=model["pattern_speed"] or "none",
             )
-            potential = lf.Potential.from_particles(
+            potential = lf.SCFPotential.from_particles(
                 ps, n_max=args.n_max, l_max=args.l_max
             )
             # SCF fit against the exact potential (in the prepared frame; the

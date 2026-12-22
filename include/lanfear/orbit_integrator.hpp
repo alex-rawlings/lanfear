@@ -225,7 +225,7 @@ inline void write_summary(const OrbitSummary& s, double* out) {
 // Local circular period at the initial radius: T = 2*pi / sqrt(a_r / r), where
 // a_r is the inward radial acceleration. Returns 0 if the point is unbound
 // (outward net radial force) or at the origin. `Pot` is any type exposing
-// potential(x,y,z) and acceleration(x,y,z) (SCFPotential, DiscPotential, ...).
+// potential(x,y,z) and acceleration(x,y,z) (SCFPotential, MiyamotoNagaiBasisPotential, ...).
 template <class Pot>
 inline double estimate_period(const Pot& pot, const OrbitState& s) {
     const double r = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);

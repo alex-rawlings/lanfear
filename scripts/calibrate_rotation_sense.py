@@ -127,7 +127,7 @@ def run_ellipsoid(args) -> None:
             pattern_speed=model["pattern_speed"] or "none",
         )
         if not cached:
-            potential = lf.Potential.from_particles(
+            potential = lf.SCFPotential.from_particles(
                 ps, n_max=args.n_max, l_max=args.l_max
             )
             subset = ps.random_subset(
@@ -346,7 +346,7 @@ def run_mocks(args) -> None:
             ps.prepare(
                 centre="field", pattern_speed="none", check_figure_rotation=False
             )
-            potential = lf.Potential.from_particles(
+            potential = lf.SCFPotential.from_particles(
                 ps, n_max=args.n_max, l_max=args.l_max
             )
             subset = ps.random_subset(

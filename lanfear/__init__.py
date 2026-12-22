@@ -12,7 +12,7 @@ Typical use::
 
     ps = lf.ParticleSystem.from_gadget_hdf5("snap.hdf5")
     ps.prepare()                       # recentre, align, set scale radius
-    pot = lf.Potential.from_particles(ps, n_max=18, l_max=7)
+    pot = lf.SCFPotential.from_particles(ps, n_max=18, l_max=7)
     result = pot.validate()
     assert result.passed(tolerance=0.02)
 
@@ -22,7 +22,7 @@ fit each species its own basis with :class:`MultiComponentPotential`::
     pot = lf.MultiComponentPotential.from_particles(
         ps,
         components={
-            "STAR": lf.disc_component(n_radial=8, n_vert=3),
+            "STAR": lf.mn_basis_component(n_radial=8, n_vert=3),
             "DM": lf.scf_component(n_max=18, l_max=7),
         },
     )
@@ -33,13 +33,13 @@ from ._package_info import print_package_info
 from . import _core
 from .particle_system import Frame, ParticleSystem
 from .binary import BinaryProperties, binary_properties, influence_radius
-from .potential import Potential, TruncationSweep, ValidationResult
-from .disc_potential import DiscPotential
+from .scf_potential import SCFPotential, TruncationSweep, ValidationResult
+from .mn_basis_potential import MiyamotoNagaiBasisPotential
 from .multi_component_potential import (
     ComponentInfo,
     ComponentSpec,
     MultiComponentPotential,
-    disc_component,
+    mn_basis_component,
     scf_component,
 )
 from .orbits import (
@@ -115,13 +115,13 @@ __all__ = [
     "BinaryProperties",
     "binary_properties",
     "influence_radius",
-    "Potential",
-    "DiscPotential",
+    "SCFPotential",
+    "MiyamotoNagaiBasisPotential",
     "MultiComponentPotential",
     "ComponentSpec",
     "ComponentInfo",
     "scf_component",
-    "disc_component",
+    "mn_basis_component",
     "ValidationResult",
     "TruncationSweep",
     "OrbitResults",

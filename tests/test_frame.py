@@ -121,7 +121,7 @@ def test_frame_recorded_by_analyse_family():
     """analyse_family stores the particles' frame on the results."""
     ps, _, _ = _prepared()
     ps.estimate_scale_radius()
-    pot = lf.Potential.from_particles(ps, n_max=4, l_max=2)
+    pot = lf.SCFPotential.from_particles(ps, n_max=4, l_max=2)
     sub = ps.select(np.arange(8))
     res = lf.analyse_family(
         pot, sub, family="STAR", n_periods=5, n_samples=256, comm=None, progress=False

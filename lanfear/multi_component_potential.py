@@ -39,9 +39,9 @@ from . import _core
 from ._logging import get_logger
 from ._potential_base import _PotentialBase
 from .binary import check_binary_treatment
-from .disc_potential import DiscPotential
+from .mn_basis_potential import MiyamotoNagaiBasisPotential
 from .particle_system import ParticleSystem
-from .potential import Potential, ValidationResult
+from .scf_potential import SCFPotential, ValidationResult
 
 logger = get_logger(__name__)
 
@@ -51,12 +51,12 @@ class ComponentSpec:
     """Which potential type (and build kwargs) to fit to one species.
 
     Not constructed directly; use :func:`scf_component` or
-    :func:`disc_component`.
+    :func:`mn_basis_component`.
 
     Parameters
     ----------
     builder : type
-        :class:`~lanfear.Potential` or :class:`~lanfear.DiscPotential` -- the
+        :class:`~lanfear.SCFPotential` or :class:`~lanfear.MiyamotoNagaiBasisPotential` -- the
         class whose ``from_particles`` builds this component.
     kwargs : dict
         Keyword arguments forwarded to ``builder.from_particles`` (excluding
@@ -79,7 +79,7 @@ class ComponentSpec:
 
         Returns
         -------
-        component : Potential or DiscPotential
+        component : SCFPotential or MiyamotoNagaiBasisPotential
             The fitted single-species potential.
         """
         return self.builder.from_particles(particles, G=G, **self.kwargs)
@@ -91,7 +91,7 @@ def scf_component(**kwargs) -> ComponentSpec:
     Parameters
     ----------
     **kwargs
-        Forwarded to :meth:`Potential.from_particles`; ``n_max`` and ``l_max``
+        Forwarded to :meth:`SCFPotential.from_particles`; ``n_max`` and ``l_max``
         are required -- there is no default truncation order.
 
     Returns
@@ -106,16 +106,16 @@ def scf_component(**kwargs) -> ComponentSpec:
     """
     if "n_max" not in kwargs or "l_max" not in kwargs:
         raise TypeError("scf_component requires explicit n_max and l_max")
-    return ComponentSpec(builder=Potential, kwargs=kwargs)
+    return ComponentSpec(builder=SCFPotential, kwargs=kwargs)
 
 
-def disc_component(**kwargs) -> ComponentSpec:
+def mn_basis_component(**kwargs) -> ComponentSpec:
     """A Miyamoto-Nagai disc-basis component spec, for a flattened species.
 
     Parameters
     ----------
     **kwargs
-        Forwarded to :meth:`DiscPotential.from_particles` (e.g. ``n_radial``,
+        Forwarded to :meth:`MiyamotoNagaiBasisPotential.from_particles` (e.g. ``n_radial``,
         ``n_vert``, or explicit ``a_scales``/``b_scales``).
 
     Returns
@@ -123,7 +123,7 @@ def disc_component(**kwargs) -> ComponentSpec:
     spec : ComponentSpec
         Declarative spec for :meth:`MultiComponentPotential.from_particles`.
     """
-    return ComponentSpec(builder=DiscPotential, kwargs=kwargs)
+    return ComponentSpec(builder=MiyamotoNagaiBasisPotential, kwargs=kwargs)
 
 
 @dataclass(frozen=True)
@@ -133,7 +133,7 @@ class ComponentInfo:
     Parameters
     ----------
     kind : str
-        The component class name (``"Potential"`` or ``"DiscPotential"``).
+        The component class name (``"SCFPotential"`` or ``"MiyamotoNagaiBasisPotential"``).
     scale_radius : float
         The component's own (physical) scale radius.
     field_mass : float
@@ -152,7 +152,7 @@ class MultiComponentPotential(_PotentialBase):
     """Linear superposition of an independently-fit potential per species.
 
     Build with :meth:`from_particles`, giving one :class:`ComponentSpec` (see
-    :func:`scf_component`/:func:`disc_component`) per particle species present
+    :func:`scf_component`/:func:`mn_basis_component`) per particle species present
     in the snapshot; there is no default type. The result works like any
     single-component potential throughout lanfear.
 
@@ -163,7 +163,7 @@ class MultiComponentPotential(_PotentialBase):
         pot = lf.MultiComponentPotential.from_particles(
             ps,
             components={
-                "STAR": lf.disc_component(n_radial=8, n_vert=3),
+                "STAR": lf.mn_basis_component(n_radial=8, n_vert=3),
                 "DM": lf.scf_component(n_max=18, l_max=7),
             },
         )
@@ -204,9 +204,9 @@ class MultiComponentPotential(_PotentialBase):
             Gravitational constant in the physical unit system.
         components : dict of str to ComponentInfo
             Per-species build provenance, for introspection/logging.
-        sub_potentials : dict of str to (Potential or DiscPotential)
+        sub_potentials : dict of str to (SCFPotential or MiyamotoNagaiBasisPotential)
             The fitted per-species potentials, kept so :meth:`validate_component`
-            can delegate to each one's own :meth:`~Potential.validate`.
+            can delegate to each one's own :meth:`~SCFPotential.validate`.
         """
         self._core = core
         self._set_units(length_unit, field_mass, G)
@@ -239,7 +239,7 @@ class MultiComponentPotential(_PotentialBase):
             together) is inherited as the composite's :attr:`pattern_speed`:
             all components rotate together as one figure.
         components : dict of str to ComponentSpec
-            One :func:`scf_component`/:func:`disc_component` per species
+            One :func:`scf_component`/:func:`mn_basis_component` per species
             present in ``particles.field``. Every present species must have an
             entry, and every entry must match a present species -- there is no
             default potential type.
@@ -292,7 +292,7 @@ class MultiComponentPotential(_PotentialBase):
             raise ValueError(
                 f"no ComponentSpec given for species present in the snapshot: "
                 f"{sorted(missing)} (lanfear requires an explicit potential "
-                f"type per species -- see lanfear.scf_component/disc_component)"
+                f"type per species -- see lanfear.scf_component/mn_basis_component)"
             )
         extra = specified - present
         if extra:
@@ -417,8 +417,8 @@ class MultiComponentPotential(_PotentialBase):
             Species label (a key of the ``components`` dict passed to
             :meth:`from_particles`).
         **kwargs
-            Passed through to that component's ``validate()`` (``Potential.validate``
-            or ``DiscPotential.validate``, depending on which basis was used).
+            Passed through to that component's ``validate()`` (``SCFPotential.validate``
+            or ``MiyamotoNagaiBasisPotential.validate``, depending on which basis was used).
 
         Returns
         -------

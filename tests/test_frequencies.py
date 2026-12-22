@@ -158,7 +158,7 @@ def make_snapshot(path, n=6000, a=3.0, m_total=1e10, seed=5):
     st = np.sqrt(1 - mu**2)
     pos = np.stack([r * st * np.cos(az), r * st * np.sin(az), r * mu], axis=1)
     Menc = m_total * (r / (r + a)) ** 2
-    vc = np.sqrt(lf.Potential.DEFAULT_G * Menc / np.maximum(r, 1e-6))
+    vc = np.sqrt(lf.SCFPotential.DEFAULT_G * Menc / np.maximum(r, 1e-6))
     phi = np.arctan2(pos[:, 1], pos[:, 0])
     vel = np.stack([-vc * np.sin(phi), vc * np.cos(phi), np.zeros(n)], axis=1)
     with h5py.File(path, "w") as f:
@@ -187,7 +187,7 @@ def test_pipeline():
         make_snapshot(path, n=250)
         particles = lf.ParticleSystem.from_gadget_hdf5(path)
         particles.prepare(centre="shrinking_sphere")  # no BH particles
-        potential = lf.Potential.from_particles(particles, n_max=10, l_max=2)
+        potential = lf.SCFPotential.from_particles(particles, n_max=10, l_max=2)
 
     res = lf.analyse_family(
         potential,

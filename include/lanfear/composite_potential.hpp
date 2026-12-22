@@ -21,12 +21,12 @@
 #include <vector>
 
 #include "black_hole.hpp"
-#include "disc_potential.hpp"
+#include "mn_basis_potential.hpp"
 #include "scf_potential.hpp"
 
 namespace lanfear {
 
-using PotentialVariant = std::variant<SCFPotential, DiscPotential>;
+using PotentialVariant = std::variant<SCFPotential, MiyamotoNagaiBasisPotential>;
 
 struct CompositeComponent {
     PotentialVariant pot;

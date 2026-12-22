@@ -1,19 +1,19 @@
 Potentials
 ==========
 
-``Potential``, ``DiscPotential`` and ``MultiComponentPotential`` share a common
+``SCFPotential``, ``MiyamotoNagaiBasisPotential`` and ``MultiComponentPotential`` share a common
 interface -- unit handling (``to_ho_state``, ``period_to_physical``), black-hole
 bookkeeping (``add_black_hole``, ``n_black_holes``, and the ``binary``
 properties of the snapshot's BH pair, see :mod:`lanfear.binary`), evaluation (``potential``,
 ``acceleration``, ``core`` for the orbit drivers), ``validate`` and
 ``plot_potential_plane`` -- implemented once and listed below on each class.
 
-.. automodule:: lanfear.potential
+.. automodule:: lanfear.scf_potential
    :members:
    :inherited-members:
    :show-inheritance:
 
-.. automodule:: lanfear.disc_potential
+.. automodule:: lanfear.mn_basis_potential
    :members:
    :inherited-members:
    :show-inheritance:

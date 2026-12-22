@@ -21,7 +21,7 @@ def main():
     particles = lf.ParticleSystem.from_gadget_hdf5(args.file)
     particles.prepare()
     print(f"BH positions:\n{particles.black_holes.pos}")
-    potential = lf.Potential.from_particles(
+    potential = lf.SCFPotential.from_particles(
         particles, n_max=args.n_max, l_max=args.l_max
     )
     axes = potential.plot_potential_plane(
