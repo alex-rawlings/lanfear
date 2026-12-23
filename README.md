@@ -91,6 +91,19 @@ GitHub Actions runs ruff ([ruff.yml](.github/workflows/ruff.yml)) and the test
 suite with a coverage report ([tests.yml](.github/workflows/tests.yml)) on every
 pull request and push to `main`.
 
+## AI Policy  
+Herein, AI refers to generative artifical intelligence tools, such as Large Language Models (LLMs), that can generate, edit, or communicate text/code in a human-like format.
+
+In general, usage of AI is accepted for developing the LANFEAR project, provided it is meaningful and has been performed with human supervision. 
+Please note however that the addition of "Coauthored by" tags for AI models is prohibited.
+Code from fully-autonomous agents or unreviewed 'AI dumps' are not permitted.
+All code must be reviewed by, and hence responsibility taken by, the human submitter, and not an AI agent. 
+Code that has been generated with the assistance of AI agents should disclose this in the submitted pull request. 
+
+We align with similar policies adopted by many major open-source projects (numpy, scipy, django, etc), which have identified unverified AI-generated contributions as disruptive, counterproductive, and a drain on limited maintainer time.
+We acknowledge in particular the developers at numpy and django, which has largely served as the base for this AI policy statement.
+
+
 ## References
 
 - Hernquist & Ostriker 1992, ApJ 386, 375 (SCF / HO basis).
