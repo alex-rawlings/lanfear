@@ -226,6 +226,31 @@ def test_adaptive_softening_comparable_to_best_fixed(bar_errors):
     assert stats["min"] < stats["median"] < stats["max"]
 
 
+def test_softening_limits():
+    """A default limit gives way to a given one; inverted given limits are an error."""
+    ps = bar_system(2_000, seed=10)
+    options = dict(GRID, m_max=2, progress=False, G=1.0)
+
+    def limits(**kwargs):
+        statistics = lf.AzimuthalHarmonicPotential.from_particles(
+            ps, **options, **kwargs
+        ).softening_statistics()
+        return statistics["min"], statistics["max"]
+
+    # The default upper limit is half the vertical scale (0.2 here).
+    np.testing.assert_allclose(limits(min_softening=0.3), 0.3)
+    np.testing.assert_allclose(limits(max_softening=1e-4), 1e-4)
+    with pytest.raises(ValueError, match="min_softening"):
+        limits(min_softening=0.3, max_softening=0.1)
+    with pytest.raises(ValueError, match="min_softening"):
+        lf.AzimuthalHarmonicPotential.adaptive_softening(
+            ps.pos, min_softening=1.0, max_softening=0.05
+        )
+    # On a coarse grid both defaults are inverted; the fit still works.
+    coarse = dict(m_max=2, n_radial=12, n_vertical=13, progress=False, G=1.0)
+    lf.AzimuthalHarmonicPotential.from_particles(ps, **coarse)
+
+
 def test_axisymmetric_matches_mn_basis():
     """m = 0 only on an exponential disc does as well as the Miyamoto-Nagai basis."""
     ps = exponential_disc(n=30_000)

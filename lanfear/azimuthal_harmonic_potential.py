@@ -617,7 +617,18 @@ class AzimuthalHarmonicPotential(_PotentialBase):
         -------
         softening : numpy.ndarray
             (N,) softening lengths, in the units of ``pos``.
+
+        Raises
+        ------
+        ValueError
+            If ``min_softening > max_softening``, or there are fewer than two
+            particles.
         """
+        if min_softening > max_softening:
+            raise ValueError(
+                f"min_softening ({min_softening:.4g}) must not exceed "
+                f"max_softening ({max_softening:.4g})"
+            )
         n = len(pos)
         k = min(n_neighbours, n - 1)
         if k < 1:
@@ -709,11 +720,11 @@ class AzimuthalHarmonicPotential(_PotentialBase):
         min_softening : float, optional
             Lower limit of the adaptive softening (physical units). Default: half
             the finest node spacing, below which the grid cannot follow the
-            field anyway.
+            field anyway, or ``max_softening`` if that is given and smaller.
         max_softening : float, optional
             Upper limit of the adaptive softening (physical units). Default: half
             the vertical scale, so that sparse outer parts of a thin disc are
-            not puffed up.
+            not puffed up, or the lower limit if that is larger.
         multipole_l_max : int, optional
             Highest degree of the exterior multipole beyond the grid. Default
             ``max(8, m_max)``.
@@ -808,6 +819,12 @@ class AzimuthalHarmonicPotential(_PotentialBase):
                 if max_softening is None
                 else max_softening / a_unit
             )
+            # A default limit gives way to the other one; two given limits in the
+            # wrong order are an error (raised by adaptive_softening).
+            if max_softening is None:
+                high = max(high, low)
+            elif min_softening is None:
+                low = min(low, high)
             softening_ho = cls.adaptive_softening(
                 fit_pos, n_neighbours, softening_factor, low, high
             )
