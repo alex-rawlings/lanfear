@@ -51,6 +51,10 @@ Quickstart
    #   pot.validate_component("DM")   # goodness-of-fit of one species alone
    #   pot.validate().for_species("STAR")  # composite error at STAR probes; the
    #   # direct sum softens each species at its own neighbour spacing
+   #
+   # Two distinct populations stored as one particle type (a classical bulge
+   # among the stars) can be split first; see "Splitting a species" below:
+   #   ps = ps.relabel_species(np.isin(ps.ids, bulge_ids), "BULGE")
    result = pot.validate()                       # analytic potential vs direct sum
    print(result)                                 # median / p90 / worst rel. error
    assert result.passed(tolerance=0.02)
@@ -224,6 +228,48 @@ Quickstart
        # error of one of the thresholds above. For the probability of every
        # label under that error, see :doc:`probabilistic_classification`:
        #   prob = res.classify_probabilistic()
+
+Splitting a species
+-------------------
+
+``MultiComponentPotential`` gives each species one basis, but a particle type can
+hold physically distinct populations: a classical bulge or a nuclear disc stored
+with the disc stars. ``relabel_species`` gives such a population its own species label,
+and so its own basis. Select it by whatever identifies it, such as a list of IDs
+from the initial conditions:
+
+.. code-block:: python
+
+   ps = ps.relabel_species(np.isin(ps.ids, bulge_ids), "BULGE")   # returns a new system
+   pot = lf.MultiComponentPotential.from_particles(
+       ps,
+       components={
+           "STAR": lf.mn_basis_component(),
+           "BULGE": lf.scf_component(n_max=12, l_max=4),
+           "DM": lf.scf_component(n_max=18, l_max=7),
+       },
+   )
+   res = lf.analyse_family(pot, ps, family=("STAR", "BULGE"))   # all the stars
+
+- An integer array passed as the mask means positions in the arrays, as for
+  ``select``. Use ``np.isin(ps.ids, ...)`` for particle IDs.
+- ``"STAR"`` no longer includes the bulge. Name both labels wherever all the
+  stars are meant (``family=``, ``species_mask``, ``bar_region(species=...)``).
+- Relabelling to an existing label merges the two populations. Black holes
+  cannot be relabelled, nor can particles be turned into black holes.
+
+How much a split gains depends on the bases. For an exponential disc (scale
+length 3 kpc) with a compact Hernquist bulge (scale 0.4 kpc, a third of the
+mass), giving the bulge an SCF component cut the median force error at 0.2--1 kpc
+from 18% to 3.9% with a Miyamoto-Nagai disc, but only from 3.3% to 2.9% with an
+azimuthal-harmonic one, which follows both populations by itself.
+
+**Do not split a bar from its disc this way.** Poisson's equation is linear, so
+splitting the particles does not change their total field. A split helps only if
+the parts need different bases, and one ``azimuthal_harmonic_component`` already
+represents a bar and its disc together. Every component rotates at the same
+pattern speed, so a split does not decouple the bar from the disc either. Bar
+membership is also ambiguous, and a cut adds edges and noise to both parts.
 
 SMBH binaries
 -------------

@@ -245,6 +245,70 @@ def test_validate_component():
     print("validate_component: OK")
 
 
+def test_relabelled_bulge_gets_own_basis():
+    """A compact bulge stored as STAR, split off with relabel_species, is fitted better."""
+    n_disc, n_bulge = 8_000, 4_000
+    disc_pos, disc_mass = exponential_disc_particles(n=n_disc)
+    bulge_pos, bulge_mass = hernquist_particles(n=n_bulge, a=0.4, m_total=5e9)
+    n = n_disc + n_bulge
+    ps = lf.ParticleSystem(
+        pos=np.concatenate([disc_pos, bulge_pos]),
+        vel=np.zeros((n, 3)),
+        mass=np.concatenate([disc_mass, bulge_mass]),
+        ids=np.arange(n) + 1000,
+        species=np.full(n, "STAR"),
+    )
+    bulge_ids = np.arange(n_disc, n) + 1000
+    split = ps.relabel_species(np.isin(ps.ids, bulge_ids), "BULGE")
+
+    disc_spec = lf.mn_basis_component()
+    one = lf.MultiComponentPotential.from_particles(ps, {"STAR": disc_spec})
+    two = lf.MultiComponentPotential.from_particles(
+        split, {"STAR": disc_spec, "BULGE": lf.scf_component(n_max=10, l_max=2)}
+    )
+    assert {k: c.n_particles for k, c in two.components.items()} == {
+        "STAR": n_disc,
+        "BULGE": n_bulge,
+    }
+    assert np.isclose(two.field_mass, one.field_mass)
+    error_one = one.validate(n_points=1000).median
+    error_two = two.validate(n_points=1000).median
+    print(f"  one basis {error_one:.2%}, bulge split off {error_two:.2%}")
+    assert error_two < 0.7 * error_one
+
+
+def test_splitting_a_species_keeps_the_field():
+    """With one basis for both parts, a split changes nothing: the fit is linear."""
+    pos, mass = exponential_disc_particles(n=2_000)
+    ps = lf.ParticleSystem(
+        pos=pos,
+        vel=np.zeros_like(pos),
+        mass=mass,
+        ids=np.arange(len(pos)),
+        species=np.full(len(pos), "STAR"),
+    )
+    spec = lf.azimuthal_harmonic_component(
+        m_max=2,
+        n_radial=12,
+        n_vertical=13,
+        radial_scale=1.0,
+        vertical_scale=0.3,
+        radial_extent=30.0,
+        vertical_extent=30.0,
+        softening=0.1,
+        progress=False,
+    )
+    inner = ps.radius_mask(4.0)
+    whole = lf.MultiComponentPotential.from_particles(ps, {"STAR": spec})
+    parts = lf.MultiComponentPotential.from_particles(
+        ps.relabel_species(inner, "INNER"), {"STAR": spec, "INNER": spec}
+    )
+    points = np.random.default_rng(2).normal(scale=6.0, size=(200, 3))
+    np.testing.assert_allclose(
+        parts.potential(points), whole.potential(points), rtol=1e-9
+    )
+
+
 def test_pickle_and_n_max_l_max():
     """Pickle round-trip of the composite core; n_max/l_max are None (not a bug)."""
     import pickle
@@ -321,6 +385,10 @@ if __name__ == "__main__":
     test_validate_single_particle_species()
     print("== validate_component ==")
     test_validate_component()
+    print("== relabelled bulge ==")
+    test_relabelled_bulge_gets_own_basis()
+    print("== splitting a species keeps the field ==")
+    test_splitting_a_species_keeps_the_field()
     print("== pickle + n_max/l_max ==")
     test_pickle_and_n_max_l_max()
     print("== orbit pipeline ==")

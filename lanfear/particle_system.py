@@ -16,7 +16,7 @@ profile), and the mass unit is the total field (non-BH) mass.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Iterator, Optional, Tuple
 
 import numpy as np
@@ -1401,6 +1401,77 @@ class ParticleSystem:
         """
         want = set(labels)
         return np.array([s in want for s in self.species])
+
+    def relabel_species(self, mask, label: str) -> "ParticleSystem":
+        """Return a new ParticleSystem with the masked particles' species changed.
+
+        Splits a physically distinct population off a particle type, so that
+        :class:`~lanfear.MultiComponentPotential` can fit it with its own basis,
+        and it can be integrated or measured as a family of its own. For
+        example, to give a classical bulge tagged in the initial conditions an
+        SCF component::
+
+            ps = ps.relabel_species(np.isin(ps.ids, bulge_ids), "BULGE")
+            pot = lf.MultiComponentPotential.from_particles(
+                ps,
+                components={
+                    "STAR": lf.azimuthal_harmonic_component(symmetry="bisymmetric"),
+                    "BULGE": lf.scf_component(n_max=12, l_max=4),
+                    "DM": lf.scf_component(n_max=18, l_max=7),
+                },
+            )
+
+        The new label replaces the old one: ``"STAR"`` no longer includes the
+        bulge, so pass ``family=("STAR", "BULGE")`` to
+        :func:`~lanfear.analyse_family` to integrate all the stars.
+
+        This is not the way to separate a bar from its disc. Splitting the
+        particles does not change their total field, one
+        :class:`~lanfear.AzimuthalHarmonicPotential` represents both, all
+        components rotate at the same pattern speed, and bar membership is
+        ambiguous: a cut only adds edges and noise to both parts.
+
+        Parameters
+        ----------
+        mask : numpy.ndarray or slice
+            Boolean mask, integer index array, or slice selecting particles, as
+            for :meth:`select`. Integers are positions in the arrays, not
+            particle IDs; select by ID with ``np.isin(ps.ids, ids)``.
+        label : str
+            The new species label. An existing label merges the particles into
+            that species.
+
+        Returns
+        -------
+        system : ParticleSystem
+            A new system with the same particles in the same order, sharing
+            this one's other arrays and attributes. This system is unchanged.
+
+        Raises
+        ------
+        ValueError
+            If ``label`` is not a non-empty string, no particles are selected,
+            or black holes are involved: ``"BH"`` marks the point masses that
+            are kept out of the field, so particles cannot be relabelled to or
+            from it.
+        """
+        if not isinstance(label, str) or not label:
+            raise ValueError(f"label must be a non-empty string, got {label!r}")
+        if label == "BH":
+            raise ValueError("cannot relabel particles as 'BH' (black holes)")
+        chosen = np.zeros(self.n_particles, dtype=bool)
+        chosen[mask if isinstance(mask, slice) else np.asarray(mask)] = True
+        if not chosen.any():
+            raise ValueError(f"no particles selected to relabel as '{label}'")
+        if np.any(self.species[chosen] == "BH"):
+            raise ValueError("cannot relabel black holes ('BH')")
+        # np.where widens the string dtype; assigning into the existing array
+        # would cut a longer label short ("BULGE" -> "BULG" in a <U4 array).
+        species = np.where(chosen, label, self.species)
+        old, counts = np.unique(self.species[chosen], return_counts=True)
+        breakdown = ", ".join(f"{n} {name}" for name, n in zip(old, counts))
+        logger.info(f"Relabelled {breakdown} particles as '{label}'")
+        return replace(self, species=species)
 
     def radius_mask(
         self,
