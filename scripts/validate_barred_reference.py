@@ -472,35 +472,31 @@ def study_benchmarks(args, meta, probes):
 # ----------------------------------------------------------------- summary
 def write_summary(path, results):
     lines = ["# Barred reference validation\n"]
+    region_header = " | ".join(REGIONS)
+    region_rule = "---|" * len(REGIONS)
     if "accuracy" in results:
         lines.append(
             "## Accuracy against the exact potential (total, median / 95th pct)\n"
         )
-        lines.append("| stars | N per species | " + " | ".join(REGIONS) + " |")
-        lines.append("|---|---|" + "---|" * len(REGIONS))
+        lines.append(f"| stars | N per species | {region_header} |")
+        lines.append(f"|---|---|{region_rule}")
         for entry in results["accuracy"].values():
             cells = [
                 f"Φ {e['potential_median']:.1e}/{e['potential_p95']:.1e}, "
                 f"F {e['force_median']:.1e}/{e['force_p95']:.1e}"
                 for e in (entry["total"][r] for r in REGIONS)
             ]
-            lines.append(
-                f"| {entry['stars']} | {entry['n_per_species']} | "
-                + " | ".join(cells)
-                + " |"
-            )
+            row = " | ".join(cells)
+            lines.append(f"| {entry['stars']} | {entry['n_per_species']} | {row} |")
         lines.append("")
     if "softening" in results:
         lines.append("## Softening (stars only, median force error)\n")
-        lines.append("| variant | median ε | " + " | ".join(REGIONS) + " |")
-        lines.append("|---|---|" + "---|" * len(REGIONS))
+        lines.append(f"| variant | median ε | {region_header} |")
+        lines.append(f"|---|---|{region_rule}")
         for label, entry in results["softening"].items():
             cells = [f"{entry['errors'][r]['force_median']:.2e}" for r in REGIONS]
-            lines.append(
-                f"| {label} | {entry['softening']['median']:.3f} | "
-                + " | ".join(cells)
-                + " |"
-            )
+            row = " | ".join(cells)
+            lines.append(f"| {label} | {entry['softening']['median']:.3f} | {row} |")
         lines.append("")
     if "orbits" in results:
         lines.append("## Orbits against the exact model\n")
