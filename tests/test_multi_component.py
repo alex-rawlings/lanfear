@@ -126,6 +126,24 @@ def test_single_component_matches_standalone():
     print("single-component composite == standalone MiyamotoNagaiBasisPotential: OK")
 
 
+def test_components_use_own_scale_radius():
+    """Each species' basis is scaled to that species, not to the whole system."""
+    ps = disc_plus_halo_system()  # prepared: the global scale radius is cached
+    pot = lf.MultiComponentPotential.from_particles(
+        ps,
+        components={
+            "STAR": lf.mn_basis_component(n_radial=4, n_vert=2),
+            "DM": lf.scf_component(n_max=4, l_max=2),
+        },
+    )
+    cached = ps.scale_radius
+    for label, info in pot.components.items():
+        own = ps.select(ps.species_mask(label)).estimate_scale_radius()
+        assert np.isclose(info.scale_radius, own)
+        assert not np.isclose(info.scale_radius, cached, rtol=0.01)
+    assert ps.scale_radius == cached
+
+
 def test_two_component_matches_direct_sum():
     """A disc+halo composite reproduces direct summation of every particle."""
     ps = disc_plus_halo_system()
@@ -293,6 +311,8 @@ if __name__ == "__main__":
     test_missing_and_extra_component_raise()
     print("== single component == standalone ==")
     test_single_component_matches_standalone()
+    print("== components use their own scale radius ==")
+    test_components_use_own_scale_radius()
     print("== two-component vs direct sum ==")
     test_two_component_matches_direct_sum()
     print("== per-particle direct-sum softening ==")

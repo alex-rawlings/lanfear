@@ -376,6 +376,9 @@ class MultiComponentPotential(_PotentialBase):
             sub = particles.select(particles.species_mask(label))
             if sub.n_particles == 0:
                 raise ValueError(f"species '{label}' has no particles")
+            # select() copies the whole system's scale radius; clear it so that
+            # the builder estimates this species' own.
+            sub.scale_radius = None
             t0 = time.perf_counter()
             built[label] = spec.build(sub, G=G)
             elapsed = time.perf_counter() - t0
