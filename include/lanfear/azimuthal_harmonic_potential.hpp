@@ -328,7 +328,7 @@ public:
     }
 
     // Fill the given terms ((m, kind) pairs) from point masses at (x, y, z) with
-    // masses `mass` and per-particle Plummer softening lengths `softening`
+    // masses `mass` and per-particle Plummer softening lengths `softening` > 0
     // (G = 1). Every term is replaced; terms not listed stay as they were. With
     // progress, prints "<X>% of grid nodes fitted" every 10% of nodes.
     void fit_from_particles(const std::vector<double>& x,
@@ -362,8 +362,9 @@ public:
             R_k[k] = std::max(R, radius_floor);
             cos_k[k] = R > 0.0 ? x[k] / R : 1.0;
             sin_k[k] = R > 0.0 ? y[k] / R : 0.0;
-            if (!(softening[k] >= 0.0))
-                throw std::invalid_argument("softening must be >= 0");
+            // Unsoftened, a particle on a grid node would put a NaN in the table.
+            if (!(softening[k] > 0.0))
+                throw std::invalid_argument("softening must be > 0");
             eps2_k[k] = softening[k] * softening[k];
             weight_k[k] = image_weight * mass[k];
         }

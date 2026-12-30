@@ -707,7 +707,7 @@ class AzimuthalHarmonicPotential(_PotentialBase):
             ``"adaptive"`` (default) softens each particle by its
             ``n_neighbours``-th neighbour distance times ``softening_factor``,
             clipped to ``[min_softening, max_softening]``. A float gives every
-            particle that Plummer softening (physical units). In tests the
+            particle that Plummer softening (physical units, > 0). In tests the
             adaptive default and a well-chosen fixed softening were comparable
             (each up to ~2x better, depending on the model and grid); the
             adaptive one needs no choice of scale, which differs from model to
@@ -760,6 +760,8 @@ class AzimuthalHarmonicPotential(_PotentialBase):
             raise ValueError(
                 f"softening must be 'adaptive' or a length, got {softening!r}"
             )
+        if not isinstance(softening, str) and not softening > 0.0:
+            raise ValueError(f"softening must be > 0, got {softening!r}")
         sym = SYMMETRIES[symmetry]
         if particles.scale_radius is None:
             particles.estimate_scale_radius()

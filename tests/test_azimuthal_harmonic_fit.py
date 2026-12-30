@@ -327,10 +327,15 @@ def test_argument_checks():
         lf.AzimuthalHarmonicPotential.from_particles(ps, symmetry="spherical")
     with pytest.raises(ValueError):
         lf.AzimuthalHarmonicPotential.from_particles(ps, softening="variable")
+    for softening in (0.0, -0.1):
+        with pytest.raises(ValueError, match="softening"):
+            lf.AzimuthalHarmonicPotential.from_particles(ps, softening=softening)
     core = _core.AzimuthalHarmonicPotential(2, 8, 15, 1.0, 1.0, 5.0, 5.0, False, 4)
     pos = np.zeros((2, 3))
     with pytest.raises(ValueError):
         core.fit_from_particles(pos, np.ones(2), np.ones(2), [(0, "sin")])
+    with pytest.raises(ValueError, match="softening"):
+        core.fit_from_particles(pos, np.ones(2), np.zeros(2), [(0, "cos")])
     with pytest.raises(RuntimeError):
         core.fit_from_particles(pos, np.ones(3), np.ones(2), [(0, "cos")])
 
