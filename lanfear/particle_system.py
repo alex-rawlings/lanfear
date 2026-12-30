@@ -2395,14 +2395,23 @@ class ParticleSystem:
         -------
         profile : HarmonicPatternSpeed
             Speed, growth, amplitude, noise and phase per shell.
+
+        Raises
+        ------
+        ValueError
+            If ``m < 1``, or a requested species has no particles.
         """
         if m < 1:
             raise ValueError(f"m must be >= 1, got {m}")
-        system = (
-            self.field
-            if species is None
-            else self.select(self.species_mask(*np.atleast_1d(species)))
-        )
+        if species is None:
+            system = self.field
+        else:
+            labels = [str(label) for label in np.atleast_1d(species)]
+            present = sorted(str(label) for label in np.unique(self.species))
+            missing = sorted(set(labels) - set(present))
+            if missing:
+                raise ValueError(f"no particles of species {missing} (have {present})")
+            system = self.select(self.species_mask(*labels))
         pos, vel, mass = system.pos, system.vel, system.mass
         R = np.hypot(pos[:, 0], pos[:, 1])
         if radii is None:

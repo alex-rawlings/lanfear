@@ -196,6 +196,11 @@ def test_prepare_harmonic_method():
 def test_argument_checks_and_plot(galaxy):
     with pytest.raises(ValueError):
         galaxy.harmonic_pattern_speed(m=0)
+    for species in ("STARS", ["STAR", "STARS"]):
+        with pytest.raises(ValueError, match="STARS"):
+            galaxy.harmonic_pattern_speed(species=species)
+        with pytest.raises(ValueError, match="STARS"):
+            galaxy.bar_region(radii=[1.0, 2.0], species=species)
     profile = galaxy.harmonic_pattern_speed(m=4, radii=[1.0, 2.0, 4.0])
     assert profile.m == 4 and len(profile.radius) == 3
     axes = profile.plot()
