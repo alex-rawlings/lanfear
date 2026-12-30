@@ -633,8 +633,10 @@ class AzimuthalHarmonicPotential(_PotentialBase):
         k = min(n_neighbours, n - 1)
         if k < 1:
             raise ValueError("adaptive softening needs at least two particles")
-        distance, _ = cKDTree(pos).query(pos, k=k + 1)  # column 0 is the particle
-        return np.clip(softening_factor * distance[:, k], min_softening, max_softening)
+        # The nearest "neighbour" is the particle itself, so the k-th is number
+        # k + 1; a list returns that one alone, not all k + 1 (much less memory).
+        distance, _ = cKDTree(pos).query(pos, k=[k + 1])
+        return np.clip(softening_factor * distance[:, 0], min_softening, max_softening)
 
     # ------------------------------------------------------------- builder
     @classmethod

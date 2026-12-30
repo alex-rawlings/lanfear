@@ -226,6 +226,18 @@ def test_adaptive_softening_comparable_to_best_fixed(bar_errors):
     assert stats["min"] < stats["median"] < stats["max"]
 
 
+def test_adaptive_softening_is_neighbour_distance():
+    """The softening is the distance to the k-th neighbour, not counting itself."""
+    pos = np.random.default_rng(11).normal(size=(300, 3))
+    distance = np.linalg.norm(pos[:, None] - pos[None], axis=2)
+    distance.sort(axis=1)
+    for k in (1, 32):
+        softening = lf.AzimuthalHarmonicPotential.adaptive_softening(
+            pos, n_neighbours=k, softening_factor=0.5
+        )
+        np.testing.assert_allclose(softening, 0.5 * distance[:, k], rtol=1e-12)
+
+
 def test_softening_limits():
     """A default limit gives way to a given one; inverted given limits are an error."""
     ps = bar_system(2_000, seed=10)
