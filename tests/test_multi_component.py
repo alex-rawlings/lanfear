@@ -182,6 +182,26 @@ def test_direct_sum_per_particle_softening():
     print("per-particle direct-sum softening: OK")
 
 
+def test_validate_single_particle_species():
+    """validate()'s adaptive default copes with a species of one particle."""
+    rng = np.random.default_rng(2)
+    n = 2_000
+    ps = lf.ParticleSystem(
+        pos=np.r_[rng.normal(size=(n, 3)), [[0.5, 0.0, 0.0]]],
+        vel=np.zeros((n + 1, 3)),
+        mass=np.full(n + 1, 1.0 / n),
+        ids=np.arange(n + 1),
+        species=np.r_[np.full(n, "STAR"), ["GAS"]],
+    )
+    spec = lf.scf_component(n_max=4, l_max=2)
+    pot = lf.MultiComponentPotential.from_particles(
+        ps, components={"STAR": spec, "GAS": spec}
+    )
+    softening = pot._direct_sum_softening(None, 32)
+    assert np.all(np.isfinite(softening)) and np.all(softening > 0.0)
+    assert np.isfinite(pot.validate(n_points=200).median)
+
+
 def test_validate_component():
     """validate_component() checks each species' own fit in isolation."""
     ps = disc_plus_halo_system()
@@ -277,6 +297,8 @@ if __name__ == "__main__":
     test_two_component_matches_direct_sum()
     print("== per-particle direct-sum softening ==")
     test_direct_sum_per_particle_softening()
+    print("== validate with a one-particle species ==")
+    test_validate_single_particle_species()
     print("== validate_component ==")
     test_validate_component()
     print("== pickle + n_max/l_max ==")

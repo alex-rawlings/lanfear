@@ -460,9 +460,10 @@ class MultiComponentPotential(_PotentialBase):
             Spline (Gadget4) softening for the direct sum, in composite HO
             units. None (default) gives each particle the distance to its
             ``n_neighbours``-th nearest neighbour *of the same species*
-            (adaptive, per species). A float softens every particle equally; a
-            dict gives each species label its own fixed softening and must
-            cover every species.
+            (adaptive, per species); a species of one particle, which has no
+            neighbour, gets the composite's mean interparticle spacing. A float
+            softens every particle equally; a dict gives each species label its
+            own fixed softening and must cover every species.
         include_bh : bool, optional
             If True the analytic side includes the black-hole term. Left off
             by default so the check targets the field components.
@@ -539,12 +540,15 @@ class MultiComponentPotential(_PotentialBase):
         eps = np.empty(len(self._field_pos_ho))
         for label in self._sub_potentials:
             mask = self._field_species == label
-            if softening is None:
+            if softening is not None:
+                eps[mask] = float(softening[label])
+            elif np.sum(mask) < 2:  # no neighbour to measure a distance to
+                radius = np.linalg.norm(self._field_pos_ho, axis=1)
+                eps[mask] = self._default_softening(float(np.median(radius)))
+            else:
                 eps[mask] = AzimuthalHarmonicPotential.adaptive_softening(
                     self._field_pos_ho[mask], n_neighbours, softening_factor=1.0
                 )
-            else:
-                eps[mask] = float(softening[label])
             logger.debug(
                 f"Direct-sum softening of species '{label}': "
                 f"median {np.median(eps[mask]):.3g} (composite HO units)"
