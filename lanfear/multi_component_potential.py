@@ -430,9 +430,9 @@ class MultiComponentPotential(_PotentialBase):
         self,
         n_points: int = 2000,
         softening: Optional[Union[float, Dict[str, float]]] = None,
-        n_neighbours: int = 32,
         include_bh: bool = False,
         seed: int = 0,
+        n_neighbours: int = 32,
     ) -> ValidationResult:
         """Compare the composite potential to direct summation.
 
@@ -463,14 +463,14 @@ class MultiComponentPotential(_PotentialBase):
             (adaptive, per species). A float softens every particle equally; a
             dict gives each species label its own fixed softening and must
             cover every species.
-        n_neighbours : int, optional
-            Neighbour rank of the adaptive default (ignored when ``softening``
-            is given).
         include_bh : bool, optional
             If True the analytic side includes the black-hole term. Left off
             by default so the check targets the field components.
         seed : int, optional
             Seed for the random probe-point selection.
+        n_neighbours : int, optional
+            Neighbour rank of the adaptive default (ignored when ``softening``
+            is given).
 
         Returns
         -------
