@@ -35,7 +35,7 @@ rotating coordinates, so a sample is a snapshot at the moment the two frames
 coincide.
 
 Run in the AGAMA environment (``module restore python313; source
-~/.virtualenvs/agama/bin/activate``); see ``submit_barred_reference.sh``.
+~/.virtualenvs/agama/bin/activate``).
 
     python make_barred_reference.py --out-dir DIR
 """
