@@ -15,7 +15,9 @@ The pipeline is:
    across the edges of a periodic box.
 2. **Build** an analytical potential from the particles — a Hernquist-Ostriker
    (HO) SCF basis for spherical-ish systems, a disc basis for flattened
-   systems, or, for a system built from physically distinct species (e.g. a
+   axisymmetric systems, an azimuthal-harmonic expansion
+   (`AzimuthalHarmonicPotential`) for bars, spirals and other non-axisymmetric
+   discs, or, for a system built from physically distinct species (e.g. a
    stellar disc embedded in a dark-matter halo), an independent fit per
    species superposed into one `MultiComponentPotential` — and **check** it
    agrees with the simulation potential to `< X%`. Black holes are attached as
@@ -96,6 +98,8 @@ pull request and push to `main`.
 
 - Hernquist & Ostriker 1992, ApJ 386, 375 (SCF / HO basis).
 - Miyamoto & Nagai 1975, PASJ 27, 533 (disc density-potential pair).
+- Vasiliev 2019, MNRAS 482, 1525 (AGAMA; azimuthal-harmonic potential).
+- Cohl & Tohline 1999, ApJ 527, 86 (azimuthal harmonics of a point mass's potential).
 - Laskar 1990, Icarus 88, 266 (frequency-map analysis and diffusion rate); Valluri & Merritt 1998 (NAFF frequency analysis).
 - Carpintero & Aguilar 1998, MNRAS 298, 1 (frequency-based classification).
 - Frigo et al. 2021, MNRAS 508, 4610 (irregular/chaotic orbit classification).
