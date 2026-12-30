@@ -244,7 +244,13 @@ def main():
     ap.add_argument("--n-stars", type=int, default=1_000_000)
     ap.add_argument("--n-dm", type=int, default=1_000_000)
     ap.add_argument("--n-probes", type=int, default=4000, help="per region")
-    ap.add_argument("--n-rotating", type=int, default=300_000)
+    ap.add_argument(
+        "--n-rotating",
+        type=int,
+        default=300_000,
+        help="orbits in the rotating population, drawn from the stars "
+        "(at most --n-stars)",
+    )
     ap.add_argument(
         "--corotation-radius",
         type=float,
@@ -258,6 +264,11 @@ def main():
     ap.add_argument("--extent", type=float, default=150.0, help="exact tables (kpc)")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
+    if args.n_rotating > args.n_stars:
+        ap.error(
+            f"--n-rotating ({args.n_rotating}) must not exceed "
+            f"--n-stars ({args.n_stars})"
+        )
     os.makedirs(args.out_dir, exist_ok=True)
     agama.setUnits(length=1, velocity=1, mass=1e10)
     t0 = time.perf_counter()
