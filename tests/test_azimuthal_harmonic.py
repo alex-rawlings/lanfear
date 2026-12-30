@@ -308,6 +308,11 @@ def test_argument_checks():
         pot.set_harmonic(1, "tan", zeros, zeros, zeros, zeros)
     with pytest.raises(RuntimeError):
         pot.set_harmonic(1, "cos", np.zeros((3, 3)), zeros, zeros, zeros)
+    for m in (-1, M_MAX + 1, 40):
+        with pytest.raises(ValueError):
+            pot.is_active(m, "cos")
+        with pytest.raises(ValueError):
+            pot.multipole_coefficients(m, "cos")
     with pytest.raises(ValueError):
         _core.AzimuthalHarmonicPotential(4, 2, 10, 1.0, 1.0, 10.0, 10.0, False, 8)
     with pytest.raises(ValueError):

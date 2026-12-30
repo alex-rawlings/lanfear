@@ -230,7 +230,10 @@ public:
         return z;
     }
 
-    bool is_active(int m, int kind) const { return active_[term_index(m, kind)]; }
+    bool is_active(int m, int kind) const {
+        check_term(m, kind);
+        return active_[term_index(m, kind)];
+    }
 
     // --- tables -----------------------------------------------------------
 
@@ -308,9 +311,11 @@ public:
     }
 
     const std::vector<double>& term_table(int m, int kind) const {
+        check_term(m, kind);
         return tables_[term_index(m, kind)];
     }
     const std::vector<double>& multipole_coefficients(int m, int kind) const {
+        check_term(m, kind);
         return multipole_[term_index(m, kind)];
     }
 
