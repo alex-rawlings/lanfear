@@ -44,11 +44,12 @@ Usage, configuration guides and the API reference are on the
 
 ## Requirements
 
-- Python ≥ 3.11 (developed against 3.13), NumPy, h5py, matplotlib.
+- Python ≥ 3.11 (developed against 3.13), NumPy, SciPy, h5py,
+  matplotlib.
 - To build the C++ extension (`.[build]`): pybind11 ≥ 2.10, CMake ≥ 3.15,
   Boost ≥ 1.70.
-- Optional: mpi4py for MPI-parallel orbit integration (`.[mpi]`); SciPy, ruff,
-  pytest, pre-commit for development (`.[dev]`); Sphinx, furo to build the
+- Optional: mpi4py for MPI-parallel orbit integration (`.[mpi]`); ruff, pytest,
+  mpmath, pre-commit for development (`.[dev]`); Sphinx, furo to build the
   docs site (`.[docs]`, only needed if previewing it locally — see the
   [wiki](https://github.com/alex-rawlings/lanfear/wiki)).
 
@@ -72,7 +73,7 @@ pip install -e .          # editable: picks up the in-place _core*.so
 pip install .             # regular install (bundles the built _core*.so)
 
 pip install -e ".[mpi]"   # also install mpi4py for parallel runs
-pip install -e ".[dev]"   # ruff, pre-commit, pytest, pytest-cov, scipy
+pip install -e ".[dev]"   # ruff, pre-commit, pytest, pytest-cov, mpmath
 pip install -e ".[docs]"  # sphinx, furo -- only if previewing the docs site locally
 pip install -e ".[all]"   # every optional dependency (mpi + build + dev + docs)
 ```
