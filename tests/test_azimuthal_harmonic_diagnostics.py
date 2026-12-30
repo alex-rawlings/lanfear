@@ -120,6 +120,19 @@ def test_bar_strength_and_length(barred_disc):
         assert abs(np.log(length / BAR_RADIUS)) < 1.5 * bin_width
 
 
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_bar_strength_ignores_sparse_annuli(seed):
+    """Outer annuli holding a few particles do not hide the bar."""
+    pos = perturbed_disc(20_000, seed=seed)
+    amplitudes = lf.harmonic_amplitudes(
+        pos, np.ones(len(pos)), np.geomspace(0.3, 12.0, 31), (2,)
+    )
+    bar = lf.bar_strength(amplitudes)
+    assert bar.significant
+    assert bar.radius < BAR_RADIUS
+    assert bar.strength < 2 * BAR_AMPLITUDE
+
+
 def test_no_bar_is_not_significant():
     pos = perturbed_disc(20_000, seed=2, bar_amplitude=0.0, spiral_amplitude=0.0)
     amplitudes = lf.harmonic_amplitudes(pos, np.ones(len(pos)), np.geomspace(0.5, 4, 6))

@@ -281,7 +281,8 @@ class BarStrength:
     Parameters
     ----------
     strength : float
-        Maximum of A_2 / A_0 over radius.
+        Maximum of A_2 / A_0 over the annuli where it is significant (over all
+        annuli if there are none).
     radius : float
         Radius of that maximum (physical units).
     phase : float
@@ -326,8 +327,9 @@ def bar_strength(
         Largest deviation (degrees) of the m = 2 phase from its value at the
         amplitude maximum that still counts as the same (rigid) bar.
     significance : float, optional
-        How many times the shot-noise level the maximum must reach to count as
-        a bar.
+        How many times its shot-noise level an annulus's amplitude must exceed
+        to count as a bar. The maximum is taken among those annuli only, so a
+        sparse annulus with a large amplitude from noise does not hide a bar.
 
     Returns
     -------
@@ -337,7 +339,12 @@ def bar_strength(
     amplitude, phase = amplitudes.of(2)
     if np.all(np.isnan(amplitude)):
         raise ValueError("no particles in any annulus")
-    peak = int(np.nanargmax(amplitude))
+    # A sparse annulus can have a large amplitude from shot noise alone, so look
+    # for the peak among the annuli that stand above their own noise.
+    candidate = amplitude > significance * amplitudes.noise
+    if not np.any(candidate):
+        candidate = np.isfinite(amplitude)
+    peak = int(np.argmax(np.where(candidate, amplitude, -np.inf)))
     strength = float(amplitude[peak])
     reference = phase[peak]
     # Phase differences of an m = 2 pattern are defined modulo pi.
