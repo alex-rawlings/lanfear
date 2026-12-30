@@ -2466,7 +2466,8 @@ class ParticleSystem:
         Parameters
         ----------
         radii, species
-            As for :meth:`harmonic_pattern_speed` (with ``m = 2``).
+            As for :meth:`harmonic_pattern_speed` (with ``m = 2``). ``radii``
+            may be in any order; the returned profile is in increasing order.
         width : float, optional
             Shell width in ln R (default 0.2, narrower than for
             :meth:`harmonic_pattern_speed` to limit leakage from the arms).
@@ -2483,6 +2484,8 @@ class ParticleSystem:
         region : BarRegion
             Pattern speed, its uncertainty, the two radii and the profile.
         """
+        if radii is not None:  # the walks below step outwards by index
+            radii = np.sort(np.atleast_1d(np.asarray(radii, dtype=np.float64)))
         profile = self.harmonic_pattern_speed(2, radii, width, species)
         good = profile.significant(significance) & np.isfinite(profile.uncertainty)
         nan = float("nan")

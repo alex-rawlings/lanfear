@@ -143,6 +143,16 @@ def test_bar_region(galaxy):
         assert 0.6 * BAR_RADIUS < radius < 1.3 * BAR_RADIUS
 
 
+def test_bar_region_independent_of_radii_order(galaxy):
+    radii = [0.5, 1.0, 1.5, 3.0]
+    region = galaxy.bar_region(radii=radii)
+    backwards = galaxy.bar_region(radii=radii[::-1])
+    assert region.plateau_radius > 0.5  # not the innermost shell
+    np.testing.assert_array_equal(backwards.profile.radius, radii)
+    for name in ("pattern_speed", "plateau_radius", "phase_constant_radius"):
+        assert getattr(backwards, name) == getattr(region, name)
+
+
 def test_arms_at_bar_speed_extend_plateau_not_phase():
     """Arms rotating with the bar extend the plateau, but their phase twists."""
     region = barred_spiral(spiral_speed=BAR_SPEED, seed=4).bar_region()
