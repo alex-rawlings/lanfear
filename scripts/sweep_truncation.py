@@ -8,7 +8,8 @@ under-resolves the field, too high wastes time and amplifies shot noise. The
 script builds and validates the potential against direct summation at every
 grid point and recommends the cheapest one that is near-converged.
 
-Under MPI each rank handles some of the combinations.
+Under MPI each rank handles some of the combinations; an uncaught error on any
+rank aborts the whole job.
 
     # serial
     python scripts/sweep_truncation.py --file snap.hdf5
@@ -31,6 +32,8 @@ import tempfile
 import time
 import numpy as np
 import lanfear as lf
+
+from mpi_helpers import abort_on_error
 
 
 def make_dummy_snapshot(path, n, a=3.0, m_total=1e10, flatten=(1.0, 0.85, 0.7), seed=5):
@@ -452,4 +455,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    abort_on_error(main)

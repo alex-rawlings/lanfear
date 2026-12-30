@@ -26,7 +26,7 @@ seed), so labels can be compared run by run. Results are written to
 with a ``.json`` sidecar of the true and estimated pattern speeds; runs already
 saved are skipped. Under MPI (``srun``/``mpirun``) the orbits are spread over
 the ranks; the model is built on the root rank, and if that fails every rank
-exits with an error (see ``run_orbits_mpi.run_on_root``).
+exits with an error (see ``mpi_helpers.run_on_root``).
 
     python scripts/make_rotation_grid.py --out-dir test_scripts/data/rotation_grid
     srun -n 8 python scripts/make_rotation_grid.py --out-dir DIR --models triaxial
@@ -41,9 +41,8 @@ import numpy as np
 
 import lanfear as lf
 
-# Shared with the orbit driver in this directory: root-only set-up that cannot
-# leave the other ranks hanging if it fails.
-from run_orbits_mpi import run_on_root
+# Root-only set-up that cannot leave the other ranks hanging if it fails.
+from mpi_helpers import run_on_root
 
 M_TOTAL = 1.0  # total mass, in the 1e10 Msun unit of lanfear.SCFPotential.DEFAULT_G
 SCALE_RADIUS = 3.0  # long-axis scale length (kpc)
