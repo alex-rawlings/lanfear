@@ -22,6 +22,11 @@ so dense regions (the bar, the centre) keep their resolution while sparse ones
 (the outer disc) are smoothed instead of carrying shot noise into the tables.
 Outside the grid each term continues as a fitted exterior multipole. Black
 holes are re-attached as softened point masses, as for the other potentials.
+
+The harmonics are taken about the z-axis, so the disc must be centred and lie in
+the x-y plane. The whole potential rotates rigidly at one pattern speed: spiral
+arms slower than the bar are carried round at the bar's speed (compare them with
+:meth:`~lanfear.ParticleSystem.harmonic_pattern_speed`).
 """
 
 from __future__ import annotations

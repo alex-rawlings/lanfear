@@ -59,9 +59,10 @@ Miyamoto-Nagai basis is still the better choice when:
   blend into an exterior multipole. The azimuthal-harmonic potential uses
   piecewise-cubic tables and needs tighter integrator tolerances (default
   1e-12 / 1e-11 instead of 1e-10 / 1e-9) for the same energy conservation.
-  Quantities sensitive to higher derivatives of the potential, such as
-  frequency analysis and chaos indicators, are likely cleaner in the analytic
-  field.
+  The tables themselves do not make orbits look chaotic, though: an exact
+  barred model tabulated this way gives a 15 times lower median frequency
+  drift than fits to a million particles, whose drift hardly depends on the
+  grid or the softening (see :doc:`tuning`).
 - **N is small or the data are noisy.** About 24 coefficients (8 radial x 3
   vertical scales by default) regularise far more strongly than thousands of
   grid-node values.
@@ -78,6 +79,78 @@ Use ``MiyamotoNagaiBasisPotential`` when the disc really is smooth and
 axisymmetric, especially at low N or when fitting repeatedly; use
 ``AzimuthalHarmonicPotential`` as soon as a bar, spiral or lopsidedness
 matters, or the radial profile is not Miyamoto-Nagai-like.
+
+The azimuthal-harmonic potential
+--------------------------------
+
+``AzimuthalHarmonicPotential`` writes the potential as a Fourier series in
+azimuth, ``Phi = sum_m [C_m(R, z) cos(m phi) + S_m(R, z) sin(m phi)]``, and
+tabulates each coefficient on a grid in R and z (after Vasiliev 2019). The m = 0
+term is the axisymmetric disc, m = 2 and its multiples are the bar and
+two-armed spirals, and odd m is lopsidedness. No particles have to be labelled
+as belonging to the bar.
+
+.. code-block:: python
+
+   pot = lf.AzimuthalHarmonicPotential.from_particles(
+       ps, m_max=6, symmetry="bisymmetric"
+   )
+   pot.grid                            # nodes, scales and extents (physical units)
+   pot.softening_statistics()          # per-particle softening used in the fit
+   pot.validate(sampling="plane")      # in the mid-plane; also "particles", "shells"
+   pot.harmonic_amplitudes().plot()    # A_m / A_0 and phase against radius
+   pot.bar_strength()                  # strength, orientation, length
+
+The series is measured about the z axis, so the disc must lie in the x-y plane
+and be centred. In a massive halo that needs ``prepare(species="STAR")``; see "A disc in a massive halo needs its own alignment" in :doc:`preparation`.
+
+**Symmetry.** Each option drops terms the galaxy is assumed not to have, which
+also averages away their shot noise:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 40 40
+
+   * - ``symmetry``
+     - Keeps
+     - Use it for
+   * - ``"none"`` (default)
+     - Every m, cos and sin, both sides of the plane
+     - Lopsided, warped or unknown systems
+   * - ``"reflection_z"``
+     - Every m, the part even in z
+     - Most discs
+   * - ``"bisymmetric"``
+     - Even m, the part even in z
+     - **Barred discs.** Sin terms are kept, for twists and spirals
+   * - ``"triaxial"``
+     - Even m, cos only, the part even in z
+     - An idealised bar aligned with x
+   * - ``"axisymmetric"``
+     - m = 0 only, both sides of the plane
+     - Comparison with ``MiyamotoNagaiBasisPotential``
+
+Nothing is chosen for you, and dropping real structure is silent apart from one
+case: a symmetry without odd m logs a warning if the particles have a significant
+m = 1 term, which often means a wrong centre.
+
+**Grid.** Nodes are evenly spaced in ``asinh(R / radial_scale)`` and
+``asinh(z / vertical_scale)``: linear inside the scale, logarithmic beyond it. By
+default the scales are a quarter of the median cylindrical radius and the median
+``|z|``, and the grid reaches the 99.9th percentile of the spherical radius in
+both directions. If you set the extents, keep the grid about as tall as it is
+wide. Beyond it the field continues as a multipole expansion, which is only
+valid outside the mass, so a low lid just above a disc gives a wrong field there.
+Grid and multipole are blended over the last two cells, so the force is
+continuous.
+
+**Integration.** The tables are piecewise cubic, and orbits crossing cell
+boundaries need tighter tolerances to conserve energy as well as in a smooth
+basis. ``analyse_family`` applies them by default (1e-12 / 1e-11, also for a
+composite with such a component); ``pot.integration_tolerances`` shows the values.
+
+:doc:`tuning` covers the accuracy to expect and the choice of ``m_max``, grid and
+softening. "Barred disc galaxies" in :doc:`usage` is a complete example.
 
 .. automodule:: lanfear.scf_potential
    :members:

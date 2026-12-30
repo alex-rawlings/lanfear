@@ -1666,6 +1666,37 @@ class ParticleSystem:
         return self.scale_radius
 
     # --------------------------------------------------------- preparation
+    def _frame_particles(self, species=None) -> "ParticleSystem":
+        """The particles a frame property is measured from.
+
+        Parameters
+        ----------
+        species : str or sequence of str, optional
+            Species label(s). None (default) for every field particle.
+
+        Returns
+        -------
+        system : ParticleSystem
+            The matching particles, a new system in the current frame.
+
+        Raises
+        ------
+        ValueError
+            If a label matches no particles, or is ``"BH"`` (black holes are not
+            part of the field).
+        """
+        if species is None:
+            return self.field
+        labels = (species,) if isinstance(species, str) else tuple(species)
+        present = set(np.unique(self.field.species).tolist())
+        unknown = [label for label in labels if label not in present]
+        if unknown or not labels:
+            raise ValueError(
+                f"species must name field species of this system "
+                f"({sorted(present)}), got {species!r}"
+            )
+        return self.select(self.species_mask(*labels))
+
     def shrinking_sphere_centre(
         self,
         enclose_frac: float = 0.80,
@@ -1808,7 +1839,7 @@ class ParticleSystem:
             )
         return indices
 
-    def recentre(self, on: str = "bh_all") -> None:
+    def recentre(self, on: str = "bh_all", species=None) -> None:
         """Shift positions/velocities so the chosen centre is the origin.
 
         Modifies the system in place, including :attr:`frame`.
@@ -1836,15 +1867,19 @@ class ParticleSystem:
             Systems with no central black hole must pass an explicit
             alternative (e.g. ``"shrinking_sphere"``) rather than relying on
             the default.
+        species : str or sequence of str, optional
+            Field species that ``"shrinking_sphere"`` uses (default all). The
+            other selections ignore it.
 
         Raises
         ------
         ValueError
             If no particles match the requested centre selection, including
-            when a black-hole selection finds none in the central sphere.
+            when a black-hole selection finds none in the central sphere, or
+            ``species`` names a species the field does not have.
         """
         if on == "shrinking_sphere":
-            pos_com, vel_com = self.shrinking_sphere_centre()
+            pos_com, vel_com = self._frame_particles(species).shrinking_sphere_centre()
         else:
             if on in ("bh_all", "bh_massive"):
                 chosen = self._centring_black_holes(on)
@@ -1862,7 +1897,7 @@ class ParticleSystem:
             f"Recentred on '{on}'; shifted position COM by {np.round(pos_com, 4)}"
         )
 
-    def align(self, window_radius: Optional[float] = None) -> np.ndarray:
+    def align(self, window_radius: Optional[float] = None, species=None) -> np.ndarray:
         """Rotate so the field principal axes align with x, y, z (in place).
 
         Diagonalises the shape tensor ``T = sum m r g(r) u u^T`` of every field
@@ -1878,11 +1913,18 @@ class ParticleSystem:
         depend on the kinematics and, in a tumbling figure, on the sense of
         rotation. Assumes the system has already been recentred.
 
+        Particles are weighted by mass, so a dark-matter halo much more massive
+        than a disc sets the axes and can leave the disc tilted. Pass
+        ``species="STAR"`` to measure the axes from the disc instead. The whole
+        system is rotated either way.
+
         Parameters
         ----------
         window_radius : float, optional
             Scale ``R`` of the radial window (physical length units). Defaults
-            to the field half-mass radius about the origin.
+            to the half-mass radius, about the origin, of the particles used.
+        species : str or sequence of str, optional
+            Field species to measure the axes from (default all).
 
         Returns
         -------
@@ -1890,10 +1932,15 @@ class ParticleSystem:
             The (3, 3) rotation matrix applied to positions and velocities
             (and to :attr:`pattern_speed` and :attr:`pattern_speed_sigma`, if
             already set). :attr:`frame` is updated to match.
+
+        Raises
+        ------
+        ValueError
+            If ``species`` names a species the field does not have.
         """
-        fld = self.field
+        fld = self._frame_particles(species)
         if window_radius is None:
-            window_radius = self.half_mass_radius()
+            window_radius = fld.half_mass_radius()
         r = np.linalg.norm(fld.pos, axis=1)
         good = r > 0
         window, _ = _gaussian_window(r[good], float(window_radius))
@@ -1913,8 +1960,9 @@ class ParticleSystem:
         # The new axes have arbitrary signs again (see orient_axes).
         self.orientation = None
         logger.debug(
-            f"Aligned field principal axes with x, y, z using {fld.n_particles} "
-            f"field particles (window radius {float(window_radius):.4g})"
+            f"Aligned principal axes with x, y, z using {fld.n_particles} "
+            f"particles ({'all field' if species is None else species}; window "
+            f"radius {float(window_radius):.4g})"
         )
         return rot
 
@@ -1949,6 +1997,7 @@ class ParticleSystem:
         reference: Optional[str] = "auto",
         window_radius: Optional[float] = None,
         significance: float = 3.0,
+        species=None,
     ) -> dict:
         """Fix the signs of the aligned axes by half-turn rotations.
 
@@ -1978,11 +2027,13 @@ class ParticleSystem:
             leaves the axes as they are.
         window_radius : float, optional
             Scale of the Gaussian window (physical length units). Defaults to
-            the field half-mass radius.
+            the half-mass radius of the particles used.
         significance : float, optional
             A net ``L_z`` (spin reference) or ``L_x`` below this many times its
             Poisson uncertainty is reported as insignificant, with a warning:
             its sign, and so the orientation of that axis, is then arbitrary.
+        species : str or sequence of str, optional
+            Field species whose net angular momentum is used (default all).
 
         Returns
         -------
@@ -1997,7 +2048,8 @@ class ParticleSystem:
         ------
         ValueError
             If ``reference`` is not recognised, or is ``"pattern"`` without a
-            pattern speed about z.
+            pattern speed about z, or ``species`` names a species the field
+            does not have.
         """
         if reference not in ("auto", "pattern", "spin", None):
             raise ValueError(
@@ -2018,8 +2070,9 @@ class ParticleSystem:
             reference = "pattern" if omega_z != 0.0 else "spin"
         if reference == "pattern" and omega_z == 0.0:
             raise ValueError("reference='pattern' needs a pattern speed about z")
+        source = self._frame_particles(species)
         if window_radius is None:
-            window_radius = self.half_mass_radius()
+            window_radius = source.half_mass_radius()
         window_radius = float(window_radius)
 
         def half_turn(axis):
@@ -2035,7 +2088,7 @@ class ParticleSystem:
                 self.pattern_speed = rot @ self.pattern_speed
             # Sign flips leave per-component uncertainties unchanged.
 
-        total, sigma = self._windowed_angular_momentum(window_radius)
+        total, sigma = source._windowed_angular_momentum(window_radius)
         z_value = omega_z if reference == "pattern" else total[2]
         significant_z = (
             reference == "pattern" or abs(total[2]) > significance * sigma[2]
@@ -2625,6 +2678,7 @@ class ParticleSystem:
         pattern_speed="estimate",
         orient: Optional[str] = "auto",
         pattern_speed_method: str = "tensor",
+        species=None,
     ) -> None:
         """Recentre, align, estimate the scale radius and the pattern speed.
 
@@ -2635,6 +2689,10 @@ class ParticleSystem:
         default the pattern speed is estimated with
         :meth:`estimate_pattern_speed`, and its uncertainty is stored as
         :attr:`pattern_speed_sigma` (``None`` for a given pattern speed).
+
+        The alignment weights every field particle by mass, so a dark-matter
+        halo much more massive than a disc sets the axes and can leave the disc
+        tilted. For a disc in such a halo, pass ``species="STAR"``.
 
         Parameters
         ----------
@@ -2674,14 +2732,22 @@ class ParticleSystem:
             plateau, about the short axis, suited to a barred disc whose
             spiral arms rotate more slowly. Its uncertainty is stored for the
             z component only (x and y are NaN: not measured).
+        species : str or sequence of str, optional
+            Field species that define the frame (default all): the axes, their
+            signs, the pattern speed, the check for unmodelled figure rotation
+            and, with ``centre="shrinking_sphere"``, the centre are measured from
+            them alone. The whole system is moved, and the scale radius is still
+            that of the whole field.
 
         Raises
         ------
         ValueError
             If ``pattern_speed`` is not one of the accepted forms, or
             :meth:`recentre` finds no particles for ``centre`` (e.g. no black
-            hole in the central sphere).
+            hole in the central sphere), or ``species`` names a species the
+            field does not have.
         """
+        self._frame_particles(species)  # reject a bad label before moving anything
         if pattern_speed_method not in ("tensor", "harmonic"):
             raise ValueError(
                 f"pattern_speed_method must be 'tensor' or 'harmonic', got "
@@ -2695,12 +2761,13 @@ class ParticleSystem:
 
         self.pattern_speed = None
         self.pattern_speed_sigma = None
-        self.recentre(on=centre)
-        rotation = self.align()
+        self.recentre(on=centre, species=species)
+        rotation = self.align(species=species)
         self.estimate_scale_radius()
+        source = self._frame_particles(species)
         sigma = None
         if estimate and pattern_speed_method == "harmonic":
-            region = self.bar_region()
+            region = source.bar_region()
             sigma = np.array([np.nan, np.nan, region.uncertainty])
             if region.significant:
                 omega = np.array([0.0, 0.0, region.pattern_speed])
@@ -2717,7 +2784,7 @@ class ParticleSystem:
                     "pattern speed set to zero"
                 )
         elif estimate:
-            result = self.estimate_pattern_speed()
+            result = source.estimate_pattern_speed()
             omega = result["pattern_speed"]
             sigma = result["pattern_speed_uncertainty"]
         elif np.any(omega):
@@ -2739,6 +2806,6 @@ class ParticleSystem:
         self.pattern_speed = omega
         self.pattern_speed_sigma = sigma
         self.orientation = None
-        self.orient_axes(orient)
+        self.orient_axes(orient, species=species)
         if check_figure_rotation and not np.any(omega):
-            self.detect_figure_rotation()
+            source.detect_figure_rotation()

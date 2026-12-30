@@ -14,6 +14,8 @@ is exact while its noise is realistic. Checks:
   constancy, which separate when the arms rotate with the bar);
 * ``prepare(pattern_speed_method="harmonic")`` sets the bar's pattern speed,
   and the default ("tensor") is unchanged;
+* ``prepare(species="STAR")`` keeps the disc level and finds the bar in a halo
+  massive enough to tilt the default alignment;
 * no pattern gives no detection; argument checks and plot.
 
     python tests/test_harmonic_pattern_speed.py
@@ -191,6 +193,109 @@ def test_prepare_harmonic_method():
         barred_spiral(n_bar=100, n_spiral=0, n_disc=100).prepare(
             centre="shrinking_sphere", pattern_speed_method="moments"
         )
+
+
+def tilted_galaxy_in_halo(halo_to_stars=50.0, n_dm=30_000, seed=8):
+    """A tilted barred spiral in a round, much more massive halo.
+
+    Returns the system and the (3,) unit normal of its disc.
+    """
+    stars = barred_spiral(n_bar=15_000, n_spiral=10_000, n_disc=20_000, seed=seed)
+    rng = np.random.default_rng(seed)
+    root = np.sqrt(rng.uniform(0.0, 0.9, n_dm))
+    radius = 20.0 * root / (1.0 - root)
+    direction = rng.normal(size=(n_dm, 3))
+    direction /= np.linalg.norm(direction, axis=1, keepdims=True)
+    a, b = np.radians([35.0, 50.0])
+    about_z = np.array(
+        [[np.cos(a), -np.sin(a), 0.0], [np.sin(a), np.cos(a), 0.0], [0.0, 0.0, 1.0]]
+    )
+    about_x = np.array(
+        [[1.0, 0.0, 0.0], [0.0, np.cos(b), -np.sin(b)], [0.0, np.sin(b), np.cos(b)]]
+    )
+    tilt = about_x @ about_z
+    n = stars.n_particles + n_dm
+    ps = lf.ParticleSystem(
+        pos=np.r_[stars.pos, radius[:, None] * direction] @ tilt.T + [5.0, -3.0, 2.0],
+        vel=np.r_[stars.vel, rng.normal(0.0, 120.0, (n_dm, 3))] @ tilt.T,
+        mass=np.r_[stars.mass, np.full(n_dm, halo_to_stars * 1e10 / n_dm)],
+        ids=np.arange(n),
+        species=np.r_[stars.species, np.full(n_dm, "DM")],
+    )
+    return ps, tilt[:, 2]
+
+
+def test_prepare_species_keeps_disc_level_in_halo():
+    """species="STAR" levels the disc and finds the bar where the halo swamps it."""
+
+    def disc_tilt(system, normal):
+        cosine = abs((system.frame.rotation @ normal)[2])
+        return np.degrees(np.arccos(min(1.0, cosine)))
+
+    options = dict(centre="shrinking_sphere", pattern_speed_method="harmonic")
+    ps, normal = tilted_galaxy_in_halo()
+    ps.prepare(species="STAR", **options)
+    tilt = disc_tilt(ps, normal)
+    sigma = ps.pattern_speed_sigma[2]
+    print(
+        f"  STAR: tilt {tilt:.2f} deg, Omega {ps.pattern_speed[2]:.1f} +- {sigma:.1f}"
+    )
+    assert tilt < 0.5
+    assert abs(ps.pattern_speed[2] - BAR_SPEED) < 3.0 * sigma
+
+    # The same frame as preparing the stars alone, applied to every particle.
+    whole, _ = tilted_galaxy_in_halo()
+    stars = whole.select(whole.species_mask("STAR"))
+    stars.prepare(**options)
+    assert ps.frame.matches(stars.frame)
+    pos, vel = stars.frame.to_frame(whole.pos, whole.vel)
+    np.testing.assert_allclose(ps.pos, pos, atol=1e-9)
+    np.testing.assert_allclose(ps.vel, vel, atol=1e-9)
+    np.testing.assert_allclose(ps.pattern_speed, stars.pattern_speed)
+    assert ps.orientation == stars.orientation
+    # The units still come from all the matter, not only the stars.
+    assert ps.scale_radius > 2.0 * stars.scale_radius
+
+    default, normal = tilted_galaxy_in_halo()
+    default.prepare(**options)
+    print(f"  default: tilt {disc_tilt(default, normal):.1f} deg")
+    assert disc_tilt(default, normal) > 5.0
+
+
+def test_prepare_species_default_and_errors():
+    """Naming every field species is the default; bad labels move nothing."""
+    options = dict(centre="shrinking_sphere")
+    default, _ = tilted_galaxy_in_halo(halo_to_stars=1.0, n_dm=5_000)
+    named, _ = tilted_galaxy_in_halo(halo_to_stars=1.0, n_dm=5_000)
+    before = named.pos.copy()
+    for bad in ("GAS", "BH", ("STAR", "GAS"), ()):
+        for call in (named.prepare, named.align, named.orient_axes):
+            with pytest.raises(ValueError):
+                call(species=bad)
+    np.testing.assert_array_equal(named.pos, before)
+    default.prepare(**options)
+    named.prepare(species=("STAR", "DM"), **options)
+    np.testing.assert_array_equal(named.pos, default.pos)
+    np.testing.assert_array_equal(named.vel, default.vel)
+    np.testing.assert_array_equal(named.pattern_speed, default.pattern_speed)
+
+
+def test_run_orbits_script_frame_species():
+    """run_orbits_mpi.py takes the frame from the integrated family by default."""
+    scripts = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"
+    )
+    sys.path.insert(0, scripts)
+    try:
+        from run_orbits_mpi import resolve_species
+    finally:
+        sys.path.remove(scripts)
+    assert resolve_species(None, "STAR") == ("STAR",)
+    assert resolve_species(None, "DM") == ("DM",)
+    assert resolve_species(["STAR", "GAS"], "STAR") == ("STAR", "GAS")
+    assert resolve_species(["all"], "STAR") is None
+    with pytest.raises(ValueError):
+        resolve_species(["all", "STAR"], "STAR")
 
 
 def test_argument_checks_and_plot(galaxy):

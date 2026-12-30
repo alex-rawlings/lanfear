@@ -47,6 +47,47 @@ energy, which ties the axes to the velocities (and, in a tumbling figure, to
 the sense of rotation). This is the same tensor the pattern-speed estimate
 uses (see below), so after alignment its principal axes are x, y and z.
 
+**A disc in a massive halo needs its own alignment.** The tensor weights every
+field particle by mass, so a dark-matter halo that far outweighs the disc sets
+the axes, through its own shape or, if it is round, through shot noise. In
+synthetic barred galaxies with 10\ :sup:`5` halo particles, ``prepare()`` left the
+disc within 0.1 degrees of the x-y plane when the halo was as massive as the
+stars, but tilted it by 3 degrees at 10 times their mass and by 29--65 degrees at
+100 times. The bar's pattern speed was then underestimated or not detected.
+Everything that refers to z suffers, above all a disc basis. Measure the frame
+from the stars instead:
+
+.. code-block:: python
+
+   ps.prepare(species="STAR")   # or several: species=("STAR", "GAS")
+
+The axes and their signs, the pattern speed, the check for a tumbling figure and
+the ``"shrinking_sphere"`` centre then use those species only. The whole system
+is moved, and the scale radius remains that of all the matter. In the same tests
+this left the disc 0.02 degrees from the plane, even at 100 times. ``align()``,
+``orient_axes()`` and ``recentre()`` take the same option. The default uses every
+field species, and nothing warns when a halo has set the axes, so choose the
+species whenever a disc sits in a massive halo.
+
+**A triaxial galaxy in a triaxial halo** needs the same choice, according to whose
+orbits you study: ``species="STAR"`` for the stars, ``species="DM"`` for the halo. If
+the two are aligned, the axes come out nearly the same either way, though the
+pattern speed can still differ. If they are not, neither frame is perfect, because
+orbit families follow the axes of the total potential, which then twist with
+radius. To see which case applies, prepare the snapshot both ways and compare:
+
+.. code-block:: python
+
+   ps_all = lf.ParticleSystem.from_gadget_hdf5("snapshot.hdf5")
+   ps_star = lf.ParticleSystem.from_gadget_hdf5("snapshot.hdf5")
+   ps_all.prepare()
+   ps_star.prepare(species="STAR")
+   cosines = np.abs(np.sum(ps_all.frame.rotation * ps_star.frame.rotation, axis=1))
+   np.degrees(np.arccos(np.minimum(cosines, 1.0)))   # between the x, y and z axes
+
+Two axes of similar length are poorly defined, so a large angle between them means
+little.
+
 ``align()`` fixes which axis is which, but not their signs: +z could point
 either way along the short axis, so "prograde" would change meaning from run to
 run. The last step of ``prepare()``, ``orient_axes()``, fixes them with half
@@ -184,6 +225,55 @@ Further properties:
    prof = ps.pattern_speed_profile(radii=[1, 2, 4, 8])  # Omega in radial shells
    prof["radius"], prof["pattern_speed"], prof["uncertainty"]
 
+**Is the figure rotating?** Measure the stars and the halo separately: in a
+massive halo, an estimate from all the matter describes the halo. Use the tensor
+estimate above, unless the galaxy is a barred disc (next paragraph).
+
+.. code-block:: python
+
+   ps.prepare(species="STAR")
+   for species in ("STAR", "DM"):
+       est = ps.select(ps.species_mask(species)).estimate_pattern_speed()
+       print(species, est["pattern_speed"], est["pattern_speed_uncertainty"])
+       print(est["significant"])   # about the long, intermediate and short axes
+       if est["profile"] is not None:             # only if rotation was detected
+           print(est["profile"]["pattern_speed"])   # in radial shells
+
+- **Significant:** the speed should be similar in every shell. A strong trend with
+  radius means that the figure does not rotate rigidly, that it is still settling,
+  or only that the shells are noisy.
+- **Not significant** does not prove that the figure is static. Three times the
+  uncertainty is roughly the fastest rotation that could have been missed.
+- Stars that stream around inside a static figure are not figure rotation, and do
+  not produce a signal.
+
+A second snapshot is the best test. Prepare both with the same species and see how
+far the long axis has turned about the short one:
+
+.. code-block:: python
+
+   # ps1, ps2: the two snapshots, each after prepare(species="STAR")
+   x1, x2, z = ps1.frame.rotation[0], ps2.frame.rotation[0], ps1.frame.rotation[2]
+   angle = np.arctan2(np.cross(x1, x2) @ z, x1 @ x2)
+   angle = (angle + np.pi / 2) % np.pi - np.pi / 2   # an axis has no direction
+   omega = angle / dt   # km/s/kpc about ps1's z, for dt in kpc/(km/s) = 0.978 Gyr
+
+This needs a clearly longest axis, a short axis that stays put, and snapshots
+close enough that the figure turns by less than 90 degrees between them.
+
+As an example, take a synthetic galaxy whose stellar figure turns at 6 km/s/kpc
+inside a static triaxial halo, 30 times more massive and twisted by 40 degrees.
+``prepare()`` put the long axis 41 degrees from that of the stars and found no
+rotation. ``prepare(species="STAR")`` gave 9.4 +- 1.6, and its shells fell from 17 to
+5 with radius although the true rotation was rigid. The two-snapshot angle gave
+6.0, in a noise-free setting. Do not rely on one marginal detection.
+
+To see whether the uncertainty matters for the classification, run
+``lf.pattern_speed_sensitivity(pot, ps)``, which reports how many orbit labels change
+when the pattern speed shifts by its uncertainty. If the stars and the halo turn at
+clearly different speeds, only one can be modelled (see "One pattern speed only"
+below): use the stars' for stellar orbits.
+
 **Barred discs: the harmonic method.** ``estimate_pattern_speed()`` assumes one
 rigid figure. In a barred disc the spiral arms beyond the bar usually rotate
 more slowly, and the tensor estimate then blends the two speeds.
@@ -223,12 +313,69 @@ scaled up by the shells' excess scatter, if any.
 With the harmonic method ``ps.pattern_speed`` is ``(0, 0, Omega_bar)`` and
 ``ps.pattern_speed_sigma`` is ``(NaN, NaN, sigma)``: only the z component is
 measured. Without a significant rotating m = 2 pattern the pattern speed is
-zero. A dark-matter halo with no m = 2 structure only adds noise. To measure
-the stars alone, do it after ``prepare()`` (so in the aligned frame) and assign
-the result to the potential::
+zero. The method measures about z, so the disc must lie in the x-y plane. In a
+massive halo, use ``ps.prepare(species="STAR", pattern_speed_method="harmonic")``
+("A disc in a massive halo" above), which also keeps the halo's noise out of the
+measurement. Passing ``species="STAR"`` only to ``bar_region`` afterwards does not
+repair a tilted frame.
+
+**One pattern speed only.** A potential rotates rigidly at a single
+``pattern_speed``, and in a ``MultiComponentPotential`` so does every component.
+Whatever is not axisymmetric is carried round at that speed: the bar, but also
+spiral arms, any response in the gas, and any triaxiality of the halo. The m = 0
+part is unaffected, since it looks the same however it is turned. Orbits inside
+the bar are therefore described well, while those that pass through slower arms
+feel them at the wrong speed, most seriously near corotation and beyond. To see
+how far the assumption holds, compare ``Omega_2`` beyond the bar with the bar's:
+
+.. code-block:: python
 
    bar = ps.bar_region(species="STAR")
-   pot.pattern_speed = [0.0, 0.0, bar.pattern_speed]   # aligned frame
+   prof = ps.harmonic_pattern_speed(m=2, species="STAR")
+   beyond = prof.significant() & (prof.radius > bar.phase_constant_radius)
+   prof.radius[beyond], prof.pattern_speed[beyond], prof.amplitude[beyond]
+
+If the speeds differ there and the amplitude is not small, treat orbits that
+reach those radii with caution. A bar that slows down or grows during the
+integration is not represented either.
+
+**Checking the halo.** A halo whose particles stream more slowly than the stars is
+no problem: the potential depends only on where the mass is. What matters is
+whether the halo's *shape* turns at a different speed. A halo that is round, or
+symmetric about z, looks the same however it is turned, but a triaxial one is
+carried round at the bar's speed. Measure its m = 2 pattern in the same way:
+
+.. code-block:: python
+
+   halo = ps.harmonic_pattern_speed(m=2, species="DM")
+   ok = halo.significant()
+   halo.radius[ok], halo.pattern_speed[ok], halo.amplitude[ok]   # against bar.pattern_speed
+
+- **Nothing significant, or very small amplitudes:** there is no m = 2 shape to
+  worry about.
+- **Significant at the bar's speed:** probably the halo's response to the bar, which
+  the single pattern speed describes correctly. Expect this near the bar.
+- **Significant at another speed:** the halo's shape is carried round wrongly. This
+  matters most at large radii, where the halo dominates, and for the orbits of
+  the dark matter itself.
+
+In the last case, fit only the axisymmetric part of the halo, which the rotation
+leaves unchanged:
+
+.. code-block:: python
+
+   "DM": lf.azimuthal_harmonic_component(m_max=0, symmetry="axisymmetric")
+
+This keeps the flattening of the halo and drops its triaxiality. That is a
+reasonable approximation if the halo turns much more slowly than the bar, since
+its shape then sweeps past in the bar's frame and largely averages out. For a
+synthetic halo with ``b/a = 0.7`` the mean radial force in the plane stayed within
+1% of the SCF fit's at 20--40 kpc and 3% at 5 kpc, while the 2--5% variation with
+azimuth disappeared. The effect on orbits has not been tested. Pass ``subsample=``
+if a halo with many particles makes the fit slow.
+
+The check does not detect a halo that is tilted against the disc, whose tilt
+would also be carried round at the bar's speed.
 
 **Integration.** Orbits are always integrated in the inertial frame, in the
 rotating potential ``Phi(R(t)^T x)``, so a zero pattern speed runs the very
@@ -417,8 +564,8 @@ The SCF core works in Hernquist-Ostriker units: ``G = M_field = scale_radius =
 converts physical coordinates to/from HO units; black-hole masses and positions
 are supplied in physical units and normalised internally.
 
-``MultiComponentPotential`` fits each species its own ``SCFPotential``/
-``MiyamotoNagaiBasisPotential`` (each with its own scale radius and field mass) and then
+``MultiComponentPotential`` fits each species its own ``SCFPotential``,
+``MiyamotoNagaiBasisPotential`` or ``AzimuthalHarmonicPotential`` (each with its own scale radius and field mass) and then
 superposes them in one shared HO unit system -- by default the Hernquist-style
 scale radius of every species' field particles combined, so a single-species
 system reduces exactly to that component's own result. See the class
