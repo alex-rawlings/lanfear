@@ -362,7 +362,8 @@ class MultiComponentPotential(_PotentialBase):
             raise ValueError(
                 f"no ComponentSpec given for species present in the snapshot: "
                 f"{sorted(missing)} (lanfear requires an explicit potential "
-                f"type per species -- see lanfear.scf_component/mn_basis_component)"
+                f"type per species -- see lanfear.scf_component/mn_basis_component/"
+                f"azimuthal_harmonic_component)"
             )
         extra = specified - present
         if extra:
