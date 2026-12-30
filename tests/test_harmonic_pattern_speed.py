@@ -205,6 +205,8 @@ def test_argument_checks_and_plot(galaxy):
     assert profile.m == 4 and len(profile.radius) == 3
     axes = profile.plot()
     assert len(axes) == 2
+    axes = galaxy.harmonic_pattern_speed(m=12, radii=[1.0, 2.0]).plot()
+    assert axes[1].lines[0].get_label() == "$A_{12}/A_0$"
 
 
 if __name__ == "__main__":

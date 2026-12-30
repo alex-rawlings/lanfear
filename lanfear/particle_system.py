@@ -821,7 +821,9 @@ class HarmonicPatternSpeed:
         ax_speed.set_xscale("log")
         ax_speed.set_xlabel("$R$")
         ax_speed.set_ylabel(rf"$\Omega_{{{self.m}}}$")
-        ax_amplitude.plot(self.radius, self.amplitude, "o-", label=f"$A_{self.m}/A_0$")
+        ax_amplitude.plot(
+            self.radius, self.amplitude, "o-", label=rf"$A_{{{self.m}}}/A_0$"
+        )
         ax_amplitude.plot(self.radius, self.noise, "k--", lw=1, label="shot noise")
         ax_amplitude.set_xscale("log")
         ax_amplitude.set_xlabel("$R$")
