@@ -476,8 +476,6 @@ CompositePotential make_composite(py::list components) {
     return CompositePotential(std::move(comps));
 }
 
-// Direct-summation (softened point-mass) potential of (source_pos, source_mass)
-// evaluated at `points`, OpenMP-parallel over the points.
 // --- Ring Green's function (azimuthal-harmonic potential building blocks) ----
 
 // Q_{m-1/2}(1 + delta) and its first two chi-derivatives for each delta.
@@ -538,6 +536,9 @@ py::tuple ring_kernel_batch(CArray R, CArray z, CArray R_source, CArray z_source
     return py::make_tuple(g, g_R, g_z, g_Rz);
 }
 
+// Direct-summation (softened point-mass) potential of (source_pos, source_mass)
+// evaluated at `points`, OpenMP-parallel over the points. The softening is one
+// length for every source, or one per source.
 py::array_t<double> direct_potential_batch(CArray points, CArray source_pos,
                                            CArray source_mass,
                                            CArray softening) {
