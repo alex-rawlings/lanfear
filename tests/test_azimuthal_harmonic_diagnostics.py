@@ -133,6 +133,23 @@ def test_bar_strength_ignores_sparse_annuli(seed):
     assert bar.strength < 2 * BAR_AMPLITUDE
 
 
+def test_half_maximum_radius_skips_empty_annulus():
+    """An empty annulus is interpolated across, from the last filled one."""
+    amplitude = np.array([0.4, np.nan, 0.1, 0.1])
+    amplitudes = lf.HarmonicAmplitudes(
+        edges=np.arange(5.0),
+        radius=np.arange(4.0) + 0.5,
+        m_values=np.array([2]),
+        amplitude=amplitude[:, None],
+        phase=np.where(np.isnan(amplitude), np.nan, 0.0)[:, None],
+        noise=np.full(4, 0.01),
+        n_particles=np.array([100, 0, 100, 100]),
+    )
+    # 0.4 at R = 0.5 falls to 0.1 at R = 2.5, crossing 0.2 two thirds of the way.
+    expected = 0.5 + 2.0 * 2.0 / 3.0
+    assert np.isclose(lf.bar_strength(amplitudes).half_maximum_radius, expected)
+
+
 def test_no_bar_is_not_significant():
     pos = perturbed_disc(20_000, seed=2, bar_amplitude=0.0, spiral_amplitude=0.0)
     amplitudes = lf.harmonic_amplitudes(pos, np.ones(len(pos)), np.geomspace(0.5, 4, 6))

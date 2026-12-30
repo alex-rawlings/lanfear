@@ -293,8 +293,8 @@ class BarStrength:
         rigid bar, before the phase twists into spiral arms or noise.
     half_maximum_radius : float
         Radius beyond :attr:`radius` where A_2 / A_0 first falls below half of
-        :attr:`strength` (linearly interpolated); another common bar-length
-        measure. NaN if it never does inside the annuli.
+        :attr:`strength` (linearly interpolated, skipping empty annuli); another
+        common bar-length measure. NaN if it never does inside the annuli.
     significant : bool
         Whether :attr:`strength` exceeds ``significance`` times the shot-noise
         level there. If not, there is no measurable bar and the radii are not
@@ -358,12 +358,16 @@ def bar_strength(
             break
         phase_constant = amplitudes.radius[i]
     half_maximum = np.nan
+    previous = peak  # last annulus that holds particles
     for i in range(peak + 1, len(amplitude)):
+        if np.isnan(amplitude[i]):
+            continue
         if amplitude[i] < 0.5 * strength:
-            r0, r1 = amplitudes.radius[i - 1], amplitudes.radius[i]
-            a0, a1 = amplitude[i - 1], amplitude[i]
+            r0, r1 = amplitudes.radius[previous], amplitudes.radius[i]
+            a0, a1 = amplitude[previous], amplitude[i]
             half_maximum = float(r0 + (0.5 * strength - a0) * (r1 - r0) / (a1 - a0))
             break
+        previous = i
     return BarStrength(
         strength=strength,
         radius=float(amplitudes.radius[peak]),
