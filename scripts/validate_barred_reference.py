@@ -1,6 +1,6 @@
 """Validate the azimuthal-harmonic potential on the AGAMA barred reference model.
 
-Reads the output of ``make_barred_reference.py`` and runs five studies,
+Reads the output of ``make_barred_reference.py`` and runs six studies,
 writing ``results.json``, ``summary.md`` and figures to the same directory:
 
 * ``accuracy``: potential and force errors against the exact potential, by
@@ -21,6 +21,9 @@ writing ``results.json``, ``summary.md`` and figures to the same directory:
   the known value.
 * ``benchmarks``: fit time against particle number and grid size, and
   accelerations per second per thread against m_max (with the SCF for scale).
+* ``irregular``: how the fraction of orbits flagged irregular depends on the
+  stellar fit's softening and grid (``IRREGULAR_VARIANTS``), against the same
+  orbits in the exact model. Integrates the orbits once per variant.
 
     python validate_barred_reference.py --dir DIR [--studies accuracy orbits ...]
 
