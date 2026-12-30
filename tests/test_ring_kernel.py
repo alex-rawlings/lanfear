@@ -84,12 +84,18 @@ def test_toroidal_derivatives_match_mpmath():
 
 
 def test_branches_agree_at_same_chi():
-    """At eta = eta_switch(m), m_max = m runs upward and m_max = m + 1 downward."""
+    """At eta = eta_switch(m), m_max = m runs upward and a larger m_max downward.
+
+    The larger one is at least 3: the switch is capped at the same value for
+    m_max = 1 and 2, so both of those run upward.
+    """
     worst = 0.0
     for m_max in (1, 2, 4, 8, 16, 32):
+        m_down = max(m_max + 1, 3)
+        assert _eta_switch(m_down) < _eta_switch(m_max)
         delta = np.array([np.cosh(_eta_switch(m_max)) - 1.0])
         q_up, dq_up, d2q_up = _core.toroidal_q(delta, m_max)
-        q_down, dq_down, d2q_down = _core.toroidal_q(delta, m_max + 1)
+        q_down, dq_down, d2q_down = _core.toroidal_q(delta, m_down)
         for up, down in ((q_up, q_down), (dq_up, dq_down), (d2q_up, d2q_down)):
             worst = max(worst, np.max(np.abs(up[0] / down[0, : m_max + 1] - 1.0)))
     print(f"  max upward/downward difference {worst:.2e}")

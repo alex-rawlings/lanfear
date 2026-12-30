@@ -46,13 +46,15 @@ static bool check_ring_kernel() {
     }
 
     // At eta = eta_switch(mm), m_max = mm takes the upward branch and
-    // m_max = mm + 1 (smaller switch) the downward one: same chi, both branches.
+    // m_max = m_down (smaller switch) the downward one: same chi, both branches.
+    // m_down is at least 3, as the switch is capped equally for m_max = 1 and 2.
     double max_switch_err = 0.0;
     for (int mm : {1, 2, 4, 8, 16, 32}) {
         const double delta = std::cosh(lanfear::toroidal_eta_switch(mm)) - 1.0;
-        std::vector<double> q_up(mm + 1), q_down(mm + 2);
+        const int m_down = std::max(mm + 1, 3);
+        std::vector<double> q_up(mm + 1), q_down(m_down + 1);
         lanfear::toroidal_q(delta, mm, q_up.data());
-        lanfear::toroidal_q(delta, mm + 1, q_down.data());
+        lanfear::toroidal_q(delta, m_down, q_down.data());
         for (int m = 0; m <= mm; ++m)
             max_switch_err =
                 std::max(max_switch_err, std::abs(q_up[m] / q_down[m] - 1.0));
