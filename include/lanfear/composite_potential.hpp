@@ -20,13 +20,15 @@
 #include <variant>
 #include <vector>
 
+#include "azimuthal_harmonic_potential.hpp"
 #include "black_hole.hpp"
 #include "mn_basis_potential.hpp"
 #include "scf_potential.hpp"
 
 namespace lanfear {
 
-using PotentialVariant = std::variant<SCFPotential, MiyamotoNagaiBasisPotential>;
+using PotentialVariant = std::variant<SCFPotential, MiyamotoNagaiBasisPotential,
+                                      AzimuthalHarmonicPotential>;
 
 struct CompositeComponent {
     PotentialVariant pot;

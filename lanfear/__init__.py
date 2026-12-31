@@ -31,14 +31,30 @@ fit each species its own basis with :class:`MultiComponentPotential`::
 from ._logging import configure as _configure, get_logger, set_verbosity
 from ._package_info import print_package_info
 from . import _core
-from .particle_system import Frame, ParticleSystem
+from .particle_system import (
+    BarRegion,
+    Frame,
+    HarmonicPatternSpeed,
+    ParticleSystem,
+)
 from .binary import BinaryProperties, binary_properties, influence_radius
 from .scf_potential import SCFPotential, TruncationSweep, ValidationResult
 from .mn_basis_potential import MiyamotoNagaiBasisPotential
+from .azimuthal_harmonic_potential import (
+    SYMMETRIES,
+    AzimuthalHarmonicPotential,
+    BarStrength,
+    HarmonicAmplitudes,
+    HarmonicSymmetry,
+    HarmonicTruncationSweep,
+    bar_strength,
+    harmonic_amplitudes,
+)
 from .multi_component_potential import (
     ComponentInfo,
     ComponentSpec,
     MultiComponentPotential,
+    azimuthal_harmonic_component,
     mn_basis_component,
     scf_component,
 )
@@ -102,6 +118,8 @@ _configure()
 
 __all__ = [
     "ParticleSystem",
+    "HarmonicPatternSpeed",
+    "BarRegion",
     "Frame",
     "SpinReference",
     "ProfileReference",
@@ -117,11 +135,20 @@ __all__ = [
     "influence_radius",
     "SCFPotential",
     "MiyamotoNagaiBasisPotential",
+    "AzimuthalHarmonicPotential",
+    "HarmonicSymmetry",
+    "HarmonicAmplitudes",
+    "HarmonicTruncationSweep",
+    "BarStrength",
+    "harmonic_amplitudes",
+    "bar_strength",
+    "SYMMETRIES",
     "MultiComponentPotential",
     "ComponentSpec",
     "ComponentInfo",
     "scf_component",
     "mn_basis_component",
+    "azimuthal_harmonic_component",
     "ValidationResult",
     "TruncationSweep",
     "OrbitResults",
@@ -167,4 +194,4 @@ __all__ = [
     "_core",
 ]
 
-__version__ = "1.5.1"
+__version__ = "1.6.0"

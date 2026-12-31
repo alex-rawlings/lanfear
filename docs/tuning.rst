@@ -2,7 +2,7 @@ Choosing parameters and checking convergence
 =============================================
 
 Three settings decide how trustworthy a classification is: the potential orders
-``n_max``/``l_max``, the integration length, and the chaos threshold
+(``n_max``/``l_max``, or ``m_max`` and the grid), the integration length, and the chaos threshold
 ``diffusion_threshold``. Each has a helper.
 
 Calibrated defaults and validated range
@@ -95,7 +95,9 @@ half-mass radii) are covered only by pinned orbits in the tests
 (``tests/test_classify.py``, ``tests/test_rotating_classification.py``) and by
 the run-to-run comparisons of ``make_rotation_grid.py``, not by an exact
 reference. Validate them on your own model before relying on bar-family
-fractions.
+fractions. The barred reference model below tests the *potential* in that
+regime (whether a fit gives the same labels as the exact potential), not whether
+the labels themselves are right.
 
 Choosing n_max / l_max
 ----------------------
@@ -119,10 +121,124 @@ error is monopole-dominated, so an absolute cut would wrongly accept
 From Python, ``SCFPotential.truncation_convergence`` gives the same information as
 a ``TruncationSweep`` with a ``.plot()`` method.
 
+For an ``AzimuthalHarmonicPotential`` the grid is the azimuthal order ``m_max``
+and the number of radial nodes ``n_radial`` (vertical nodes scale with it):
+
+.. code-block:: bash
+
+   python scripts/sweep_truncation.py --file snap.hdf5 \
+       --potential azimuthal_harmonic --symmetry bisymmetric
+
+The recommendation is again convergence-relative, for the same reason: the
+median error is dominated by m = 0, which an absolute cut would accept alone.
+From Python, ``AzimuthalHarmonicPotential.truncation_convergence`` returns a
+``HarmonicTruncationSweep``. ``m_max`` needs to reach the highest order with
+real structure; ``pot.harmonic_amplitudes().plot()`` shows which orders stand
+above the shot-noise level, and ``pot.bar_strength()`` gives the bar's strength,
+orientation and length.
+
 For a ``MultiComponentPotential``, each species is fit independently (see
 :doc:`potentials`), so tune orders per species: build that species' own subset
 (``ps.select(ps.species_mask("DM"))``) and sweep/validate it exactly as above
-before fixing the order used in ``scf_component``/``mn_basis_component``.
+before fixing the order used in ``scf_component``/``mn_basis_component``/
+``azimuthal_harmonic_component``.
+
+Azimuthal-harmonic potential: accuracy and settings
+---------------------------------------------------
+
+The numbers below come from a barred galaxy whose potential is known: an
+exponential disc (4e10 Msun), a Ferrers bar (1e10 Msun, 4 kpc long) and a
+Hernquist halo (1e12 Msun), sampled with particles. The model is built by
+``scripts/make_barred_reference.py`` (AGAMA) and tested by
+``scripts/validate_barred_reference.py``. It has no spiral arms or gas, and has
+not yet been complemented by a self-consistent N-body simulation.
+
+**Force error**, median (95th percentile) against the exact force, for 10\ :sup:`6`
+star and 10\ :sup:`6` dark-matter particles. Only the stellar basis differs; the
+halo is always an SCF fit:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 32 17 17 17 17
+
+   * - Stellar basis
+     - Bar
+     - Disc (5--15 kpc)
+     - Off-plane
+     - Outer halo
+   * - ``AzimuthalHarmonicPotential`` (bisymmetric)
+     - 1.1% (2.6%)
+     - 0.4% (0.9%)
+     - 0.4% (0.8%)
+     - 0.1% (0.3%)
+   * - ``SCFPotential`` (``n_max=16``, ``l_max=8``)
+     - 2.2% (5.7%)
+     - 2.3% (5.3%)
+     - 0.9% (2.2%)
+     - 0.1% (0.3%)
+   * - ``MiyamotoNagaiBasisPotential``
+     - 19% (28%)
+     - 2.2% (4.9%)
+     - 0.5% (1.4%)
+     - 0.2% (0.4%)
+
+Look at the force, not only the potential: the potential errors of the first two
+fits are nearly equal (below 0.1%), and hide the difference. With fewer particles
+the azimuthal-harmonic error in the bar grows to 1.9% at 3 x 10\ :sup:`5` per
+species and 3.0% at 10\ :sup:`5`.
+
+**Orbits.** 4000 orbits were integrated in each fit and in the exact potential,
+rotating at the bar's speed:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 32 17 17 17 17
+
+   * - Stellar basis
+     - Median frequency difference
+     - Same shape
+     - Same family
+     - Irregular (exact: 2.5%)
+   * - ``AzimuthalHarmonicPotential``
+     - 1.1%
+     - 94.0%
+     - 86.7%
+     - 5.5%
+   * - ``SCFPotential``
+     - 5.9%
+     - 94.3%
+     - 89.0%
+     - 3.8%
+   * - ``MiyamotoNagaiBasisPotential``
+     - 14%
+     - 88.9%
+     - 81.7%
+     - 2.1%
+
+Changing only the integrator tolerance in the exact potential already alters 2.6%
+of the family labels. The azimuthal-harmonic fit gives by far the best
+frequencies, but **do not read its irregular fraction as chaos in the galaxy**: it
+is about twice the exact one. The excess comes from the frequency-drift test
+alone, and neither stronger softening nor a coarser or finer grid removes it, so
+it is probably shot noise on large scales. Compare irregular fractions only
+between fits of the same kind and particle number.
+
+**Settings.**
+
+- ``m_max``: the highest order that stands above the noise in
+  ``pot.harmonic_amplitudes()``, checked with the sweep above. The default 6
+  suits a typical bar. Evaluation slows from 2.8 to 1.6 million accelerations per
+  second and thread between ``m_max`` 6 and 12 (SCF above: 0.25 million).
+- ``n_radial``, ``n_vertical``: the default 40 nodes (40 per side in z) are
+  enough here: 80 did not improve the bar's force, 20 doubled its error.
+- ``softening``: leave it ``"adaptive"``. The default factor (0.25 of the distance
+  to the 32nd neighbour) came within 3% of the best of 17 variants in every
+  region. Too much softening hurts most in the bar: with 3 x 10\ :sup:`5` stars, a
+  factor of 1 tripled the error there. A fixed length works as well if well
+  chosen, but the right value depends on the galaxy.
+- ``subsample``: a fit takes about 20 s for 10\ :sup:`6` particles on 80 threads,
+  in proportion to particles times nodes. Subsampling saves time at the cost of
+  the noise shown above.
 
 Choosing the integration length
 -------------------------------

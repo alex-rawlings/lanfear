@@ -15,7 +15,9 @@ The pipeline is:
    across the edges of a periodic box.
 2. **Build** an analytical potential from the particles — a Hernquist-Ostriker
    (HO) SCF basis for spherical-ish systems, a disc basis for flattened
-   systems, or, for a system built from physically distinct species (e.g. a
+   axisymmetric systems, an azimuthal-harmonic expansion
+   (`AzimuthalHarmonicPotential`) for bars, spirals and other non-axisymmetric
+   discs, or, for a system built from physically distinct species (e.g. a
    stellar disc embedded in a dark-matter halo), an independent fit per
    species superposed into one `MultiComponentPotential` — and **check** it
    agrees with the simulation potential to `< X%`. Black holes are attached as
@@ -44,11 +46,12 @@ Usage, configuration guides and the API reference are on the
 
 ## Requirements
 
-- Python ≥ 3.11 (developed against 3.13), NumPy, h5py, matplotlib.
+- Python ≥ 3.11 (developed against 3.13), NumPy, SciPy, h5py,
+  matplotlib.
 - To build the C++ extension (`.[build]`): pybind11 ≥ 2.10, CMake ≥ 3.15,
   Boost ≥ 1.70.
-- Optional: mpi4py for MPI-parallel orbit integration (`.[mpi]`); SciPy, ruff,
-  pytest, pre-commit for development (`.[dev]`); Sphinx, furo to build the
+- Optional: mpi4py for MPI-parallel orbit integration (`.[mpi]`); ruff, pytest,
+  mpmath, pre-commit for development (`.[dev]`); Sphinx, furo to build the
   docs site (`.[docs]`, only needed if previewing it locally — see the
   [wiki](https://github.com/alex-rawlings/lanfear/wiki)).
 
@@ -72,7 +75,7 @@ pip install -e .          # editable: picks up the in-place _core*.so
 pip install .             # regular install (bundles the built _core*.so)
 
 pip install -e ".[mpi]"   # also install mpi4py for parallel runs
-pip install -e ".[dev]"   # ruff, pre-commit, pytest, pytest-cov, scipy
+pip install -e ".[dev]"   # ruff, pre-commit, pytest, pytest-cov, mpmath
 pip install -e ".[docs]"  # sphinx, furo -- only if previewing the docs site locally
 pip install -e ".[all]"   # every optional dependency (mpi + build + dev + docs)
 ```
@@ -108,6 +111,8 @@ We acknowledge in particular the developers at numpy and django, which has large
 
 - Hernquist & Ostriker 1992, ApJ 386, 375 (SCF / HO basis).
 - Miyamoto & Nagai 1975, PASJ 27, 533 (disc density-potential pair).
+- Vasiliev 2019, MNRAS 482, 1525 (AGAMA; azimuthal-harmonic potential).
+- Cohl & Tohline 1999, ApJ 527, 86 (azimuthal harmonics of a point mass's potential).
 - Laskar 1990, Icarus 88, 266 (frequency-map analysis and diffusion rate); Valluri & Merritt 1998 (NAFF frequency analysis).
 - Carpintero & Aguilar 1998, MNRAS 298, 1 (frequency-based classification).
 - Frigo et al. 2021, MNRAS 508, 4610 (irregular/chaotic orbit classification).

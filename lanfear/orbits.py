@@ -43,6 +43,7 @@ from matplotlib.colors import LinearSegmentedColormap, Normalize
 
 from . import _core
 from ._logging import get_logger
+from .azimuthal_harmonic_potential import AzimuthalHarmonicPotential
 from .mn_basis_potential import MiyamotoNagaiBasisPotential
 from .multi_component_potential import MultiComponentPotential
 from .particle_system import Frame, ParticleSystem
@@ -59,7 +60,24 @@ from .rotation_sense import (
 )
 
 # Any potential object (see lanfear._potential_base._PotentialBase).
-AnyPotential = Union[SCFPotential, MiyamotoNagaiBasisPotential, MultiComponentPotential]
+AnyPotential = Union[
+    SCFPotential,
+    MiyamotoNagaiBasisPotential,
+    AzimuthalHarmonicPotential,
+    MultiComponentPotential,
+]
+
+
+def _resolve_tolerances(
+    potential: AnyPotential, abs_tol: Optional[float], rel_tol: Optional[float]
+) -> Tuple[float, float]:
+    """Integrator tolerances: the given ones, else the potential's defaults."""
+    default_abs, default_rel = potential.integration_tolerances
+    return (
+        default_abs if abs_tol is None else float(abs_tol),
+        default_rel if rel_tol is None else float(rel_tol),
+    )
+
 
 logger = get_logger(__name__)
 
@@ -1484,7 +1502,7 @@ def analyse_states(
 
     Parameters
     ----------
-    scf : lanfear._core.SCFPotential or lanfear._core.MiyamotoNagaiBasisPotential
+    scf : lanfear._core.SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or CompositePotential
         The C++ potential; need only be valid on ``root`` (it is broadcast).
     states : numpy.ndarray or None
         (N, 6) inertial initial states in HO units; need only be valid on
@@ -1494,9 +1512,12 @@ def analyse_states(
     n_samples : int, optional
         Number of uniform samples per orbit.
     abs_tol : float, optional
-        Absolute tolerance of the adaptive integrator.
+        Absolute tolerance of the adaptive integrator. This low-level function
+        does not know the potential's class, so it does not apply the
+        potential's own default (:attr:`~lanfear.SCFPotential.integration_tolerances`);
+        :func:`analyse_family` does.
     rel_tol : float, optional
-        Relative tolerance of the adaptive integrator.
+        Relative tolerance of the adaptive integrator (see ``abs_tol``).
     n_lines : int, optional
         Number of leading spectral lines extracted per axis.
     comm : None, str, or mpi4py.MPI.Comm, optional
@@ -1646,7 +1667,7 @@ def _build_references(references, particles, potential, frame) -> list:
         Specs, their text forms, or built references.
     particles : ParticleSystem
         The particles specs are measured from.
-    potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential
+    potential : SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or MultiComponentPotential
         Resolves ``geometry="auto"``.
     frame : Frame
         The frame of the orbits.
@@ -1690,8 +1711,8 @@ def analyse_family(
     family: Union[str, Sequence[str]] = "STAR",
     n_periods: int = 50,
     n_samples: int = 8192,
-    abs_tol: float = 1e-10,
-    rel_tol: float = 1e-9,
+    abs_tol: Optional[float] = None,
+    rel_tol: Optional[float] = None,
     n_lines: int = 4,
     comm="auto",
     root: int = 0,
@@ -1728,7 +1749,7 @@ def analyse_family(
 
     Parameters
     ----------
-    potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential
+    potential : SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or MultiComponentPotential
         The analytical potential; need only be valid on ``root``.
     particles : ParticleSystem or None
         The particle system; need only be valid on ``root``.
@@ -1739,9 +1760,13 @@ def analyse_family(
     n_samples : int, optional
         Number of uniform samples per orbit.
     abs_tol : float, optional
-        Absolute tolerance of the adaptive integrator.
+        Absolute tolerance of the adaptive integrator. Default: the potential's
+        own (:attr:`~lanfear.SCFPotential.integration_tolerances`; 1e-10 for the
+        basis expansions, 1e-12 for :class:`~lanfear.AzimuthalHarmonicPotential`
+        and composites containing one).
     rel_tol : float, optional
-        Relative tolerance of the adaptive integrator.
+        Relative tolerance of the adaptive integrator. Default: the potential's
+        own (1e-9, or 1e-11 as for ``abs_tol``).
     n_lines : int, optional
         Number of leading spectral lines extracted per axis.
     comm : None, str, or mpi4py.MPI.Comm, optional
@@ -1839,11 +1864,15 @@ def analyse_family(
             if potential.rotating
             else "static potential"
         )
+        abs_tol, rel_tol = _resolve_tolerances(potential, abs_tol, rel_tol)
         logger.info(
             f"Integrating + frequency-analysing {sub.n_particles} orbits "
             f"(family={labels}) for {n_periods} periods on {workers} "
-            f"({frame})"
+            f"({frame}; tolerances abs {abs_tol:g}, rel {rel_tol:g})"
         )
+    if resolved is not None:
+        # Only root holds the potential that sets the defaults.
+        abs_tol, rel_tol = resolved.bcast((abs_tol, rel_tol), root=root)
 
     t0 = time.perf_counter()
     analyse_kwargs = dict(
@@ -2067,14 +2096,14 @@ class ParticleTrajectory:
         particle_id: Optional[int] = None,
         n_periods: int = 50,
         n_samples: int = 2000,
-        abs_tol: float = 1e-10,
-        rel_tol: float = 1e-9,
+        abs_tol: Optional[float] = None,
+        rel_tol: Optional[float] = None,
     ) -> "ParticleTrajectory":
         """Integrate one particle and keep its trajectory.
 
         Parameters
         ----------
-        potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential
+        potential : SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or MultiComponentPotential
             The analytical potential to integrate in (rotating at its
             ``pattern_speed``).
         pos_phys : array-like of float
@@ -2088,9 +2117,11 @@ class ParticleTrajectory:
         n_samples : int, optional
             Number of uniformly time-spaced trajectory samples to keep.
         abs_tol : float, optional
-            Absolute tolerance of the adaptive integrator.
+            Absolute tolerance of the adaptive integrator. Default: the
+            potential's own (:attr:`~lanfear.SCFPotential.integration_tolerances`).
         rel_tol : float, optional
-            Relative tolerance of the adaptive integrator.
+            Relative tolerance of the adaptive integrator. Default: the
+            potential's own.
 
         Returns
         -------
@@ -2098,6 +2129,7 @@ class ParticleTrajectory:
             The integrated trajectory, in physical units.
         """
         state = potential.to_ho_state(pos_phys, vel_phys)[0]
+        abs_tol, rel_tol = _resolve_tolerances(potential, abs_tol, rel_tol)
         omega_ho = potential.pattern_speed_ho
         summary, traj_ho = potential.core.integrate_orbit(
             state,
@@ -2162,7 +2194,7 @@ class ParticleTrajectory:
 
         Parameters
         ----------
-        potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential
+        potential : SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or MultiComponentPotential
             The analytical potential to integrate in.
         particles : ParticleSystem
             The system to look ``particle_id`` up in.

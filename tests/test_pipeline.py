@@ -147,6 +147,60 @@ def test_random_subset():
     print("random_subset OK")
 
 
+def test_relabel_species():
+    """relabel_species returns a new system, widens the labels and protects the BHs."""
+    n = 10
+    ps = lf.ParticleSystem(
+        pos=np.arange(3.0 * n).reshape(n, 3),
+        vel=np.zeros((n, 3)),
+        mass=np.ones(n),
+        ids=np.arange(n) + 100,
+        species=np.array(["STAR"] * 6 + ["DM"] * 3 + ["BH"]),
+        scale_radius=2.0,
+        pattern_speed=np.array([0.0, 0.0, 3.0]),
+        orientation="spin",
+    )
+    original = ps.species.copy()
+    expected = ["STAR"] * 4 + ["BULGE"] * 2 + ["DM"] * 3 + ["BH"]
+
+    # A label longer than the stored <U4 ones must not be cut short, however
+    # the particles are selected.
+    for mask in (np.isin(ps.ids, [104, 105]), [4, 5], slice(4, 6)):
+        new = ps.relabel_species(mask, "BULGE")
+        assert new.species.tolist() == expected
+    np.testing.assert_array_equal(ps.species, original)
+
+    # Everything but the labels is carried over.
+    for name in ("pos", "vel", "mass", "ids", "pattern_speed"):
+        np.testing.assert_array_equal(getattr(new, name), getattr(ps, name))
+    assert new.scale_radius == 2.0 and new.orientation == "spin"
+    assert new.frame is ps.frame
+    # The arrays are shared, but moving one system leaves the other alone.
+    before = ps.pos.copy()
+    new.recentre(on="field")
+    assert not np.array_equal(new.pos, before)
+    np.testing.assert_array_equal(ps.pos, before)
+
+    # An existing label merges; several species can be relabelled at once.
+    assert new.relabel_species(
+        new.species_mask("BULGE"), "STAR"
+    ).species.tolist() == list(original)
+    assert np.sum(ps.relabel_species(slice(0, 9), "ALL").species == "ALL") == 9
+
+    for mask, label in (
+        ([0], ""),
+        ([0], 3),
+        ([0], "BH"),  # would drop a particle from the field
+        ([9], "STAR"),  # would add the black hole to it
+        (np.zeros(n, dtype=bool), "BULGE"),
+    ):
+        try:
+            ps.relabel_species(mask, label)
+        except ValueError:
+            continue
+        raise AssertionError(f"relabel_species({mask}, {label!r}) should raise")
+
+
 def test_select_slice():
     """select accepts a slice as well as boolean and index arrays."""
     rng = np.random.default_rng(3)
@@ -716,6 +770,7 @@ if __name__ == "__main__":
     test_recentre_bh_none_central()
     test_radius_mask()
     test_random_subset()
+    test_relabel_species()
     test_select_slice()
     test_load_by_ids()
     test_parallel_load()

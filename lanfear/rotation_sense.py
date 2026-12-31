@@ -383,7 +383,7 @@ class ReferenceSpec:
         ----------
         particles : ParticleSystem
             The prepared particles, in the frame of the orbits.
-        potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential, optional
+        potential : SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or MultiComponentPotential, optional
             Resolves ``geometry="auto"``.
 
         Returns
@@ -466,7 +466,9 @@ def _as_radii(radius) -> Tuple[float, Optional[float]]:
 def _auto_geometry(potential, families: Optional[Tuple[str, ...]]) -> str:
     """Aperture shape from how each selected family was fitted.
 
-    A family fitted with a disc basis is cylindrical, any other spherical.
+    Each fitted family takes its potential class's ``geometry``: cylindrical
+    for the disc bases (Miyamoto-Nagai, azimuthal harmonic), spherical for the
+    SCF basis.
     """
     if potential is None:
         raise ValueError(
@@ -474,7 +476,6 @@ def _auto_geometry(potential, families: Optional[Tuple[str, ...]]) -> str:
             "spheroidal ones; pass potential=..., or geometry='spherical' or "
             "'cylindrical'"
         )
-    from .mn_basis_potential import MiyamotoNagaiBasisPotential
     from .multi_component_potential import MultiComponentPotential
 
     labels = families
@@ -487,11 +488,10 @@ def _auto_geometry(potential, families: Optional[Tuple[str, ...]]) -> str:
                 f"(have {sorted(potential.components)})"
             )
         discs = {
-            potential.components[label].kind == "MiyamotoNagaiBasisPotential"
-            for label in labels
+            potential.components[label].geometry == "cylindrical" for label in labels
         }
     else:
-        discs = {isinstance(potential, MiyamotoNagaiBasisPotential)}
+        discs = {potential.geometry == "cylindrical"}
     if len(discs) > 1:
         raise ValueError(
             f"geometry='auto': the selected families {labels} mix disc and "
@@ -615,7 +615,7 @@ def reference_spin(
         (N,) extra boolean selection, combined with the others. Needs ``name``.
     name : str, optional
         Label; generated from the selection if omitted.
-    potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential, optional
+    potential : SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or MultiComponentPotential, optional
         Resolves ``geometry="auto"``.
     significance : float, optional
         A net spin below this many times its uncertainty along the axis is
@@ -969,7 +969,7 @@ def reference_spin_profile(
         (N,) extra boolean selection. Needs ``name``.
     name : str, optional
         Label; ``"<family>_local"`` if omitted.
-    potential : SCFPotential, MiyamotoNagaiBasisPotential or MultiComponentPotential, optional
+    potential : SCFPotential, MiyamotoNagaiBasisPotential, AzimuthalHarmonicPotential or MultiComponentPotential, optional
         Resolves ``geometry="auto"``.
     significance : float, optional
         Threshold for each shell's (and each orbit's interpolated)

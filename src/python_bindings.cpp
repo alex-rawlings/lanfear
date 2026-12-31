@@ -7,15 +7,18 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include "lanfear/azimuthal_harmonic_potential.hpp"
 #include "lanfear/centring.hpp"
 #include "lanfear/composite_potential.hpp"
 #include "lanfear/direct_sum.hpp"
 #include "lanfear/mn_basis_potential.hpp"
 #include "lanfear/orbit_analysis.hpp"
 #include "lanfear/orbit_integrator.hpp"
+#include "lanfear/ring_kernel.hpp"
 #include "lanfear/scf_potential.hpp"
 
 namespace py = pybind11;
+using lanfear::AzimuthalHarmonicPotential;
 using lanfear::CompositePotential;
 using lanfear::MiyamotoNagaiBasisPotential;
 using lanfear::SCFPotential;
@@ -338,11 +341,102 @@ py::array_t<double> disc_scf_sum(const MiyamotoNagaiBasisPotential& self, CArray
     return py::cast(b);
 }
 
+// --- AzimuthalHarmonicPotential tables / pickling -----------------------------
+
+int harmonic_kind(const std::string& kind) {
+    if (kind == "cos") return AzimuthalHarmonicPotential::kCos;
+    if (kind == "sin") return AzimuthalHarmonicPotential::kSin;
+    throw std::runtime_error("kind must be 'cos' or 'sin'");
+}
+
+std::vector<double> node_table(const AzimuthalHarmonicPotential& self, CArray a,
+                               const char* name) {
+    if (a.ndim() != 2 || a.shape(0) != self.n_radial() ||
+        a.shape(1) != self.n_vertical())
+        throw std::runtime_error(std::string(name) +
+                                 " must have shape (n_radial, n_vertical)");
+    return std::vector<double>(a.data(), a.data() + a.size());
+}
+
+void azimuthal_set_harmonic(AzimuthalHarmonicPotential& self, int m,
+                            const std::string& kind, CArray value, CArray d_R,
+                            CArray d_z, CArray d_Rz) {
+    self.set_harmonic(m, harmonic_kind(kind), node_table(self, value, "value"),
+                      node_table(self, d_R, "d_R"), node_table(self, d_z, "d_z"),
+                      node_table(self, d_Rz, "d_Rz"));
+}
+
+void azimuthal_fit(AzimuthalHarmonicPotential& self, CArray pos, CArray mass,
+                   CArray softening, py::list terms, bool progress) {
+    if (pos.ndim() != 2 || pos.shape(1) != 3)
+        throw std::runtime_error("pos must have shape (N, 3)");
+    const py::ssize_t n = pos.shape(0);
+    if (mass.ndim() != 1 || mass.shape(0) != n)
+        throw std::runtime_error("mass must have shape (N,) matching pos");
+    if (softening.ndim() != 1 || softening.shape(0) != n)
+        throw std::runtime_error("softening must have shape (N,) matching pos");
+    std::vector<double> x(n), y(n), z(n);
+    auto p = pos.unchecked<2>();
+    for (py::ssize_t i = 0; i < n; ++i) {
+        x[i] = p(i, 0); y[i] = p(i, 1); z[i] = p(i, 2);
+    }
+    std::vector<double> m(mass.data(), mass.data() + n);
+    std::vector<double> eps(softening.data(), softening.data() + n);
+    std::vector<std::pair<int, int>> term_list;
+    for (auto item : terms) {
+        auto t = item.cast<py::tuple>();
+        term_list.push_back({t[0].cast<int>(), harmonic_kind(t[1].cast<std::string>())});
+    }
+    py::gil_scoped_release release;
+    self.fit_from_particles(x, y, z, m, eps, term_list, progress);
+}
+
+py::tuple azimuthal_getstate(const AzimuthalHarmonicPotential& p) {
+    py::list terms;
+    for (int m = 0; m <= p.m_max(); ++m)
+        for (int kind : {AzimuthalHarmonicPotential::kCos,
+                         AzimuthalHarmonicPotential::kSin})
+            if (p.is_active(m, kind))
+                terms.append(py::make_tuple(m, kind, py::cast(p.term_table(m, kind)),
+                                            py::cast(p.multipole_coefficients(m, kind))));
+    py::list bhs;
+    for (const auto& bh : p.black_holes())
+        bhs.append(py::make_tuple(bh.mass, bh.pos[0], bh.pos[1], bh.pos[2],
+                                  bh.softening));
+    return py::make_tuple(p.m_max(), p.n_radial(), p.n_vertical(),
+                          p.radial_scale(), p.vertical_scale(), p.radial_extent(),
+                          p.vertical_extent(), p.reflection_z(),
+                          p.multipole_l_max(), p.blend_cells(), terms, bhs);
+}
+
+AzimuthalHarmonicPotential azimuthal_setstate(py::tuple t) {
+    if (t.size() != 12)
+        throw std::runtime_error("invalid AzimuthalHarmonicPotential state");
+    AzimuthalHarmonicPotential pot(
+        t[0].cast<int>(), t[1].cast<int>(), t[2].cast<int>(), t[3].cast<double>(),
+        t[4].cast<double>(), t[5].cast<double>(), t[6].cast<double>(),
+        t[7].cast<bool>(), t[8].cast<int>(), t[9].cast<int>());
+    for (auto item : t[10].cast<py::list>()) {
+        auto term = item.cast<py::tuple>();
+        pot.restore_term(term[0].cast<int>(), term[1].cast<int>(),
+                         term[2].cast<std::vector<double>>(),
+                         term[3].cast<std::vector<double>>());
+    }
+    for (auto item : t[11].cast<py::list>()) {
+        auto bh = item.cast<py::tuple>();
+        pot.add_black_hole(bh[0].cast<double>(), bh[1].cast<double>(),
+                           bh[2].cast<double>(), bh[3].cast<double>(),
+                           bh[4].cast<double>());
+    }
+    return pot;
+}
+
 // --- CompositePotential construction / pickling -----------------------------
 
 // A component is described from python as a 5-tuple:
 //   (core, coord_scale, phi_weight, acc_weight, label)
-// where `core` is a built SCFPotential or MiyamotoNagaiBasisPotential.
+// where `core` is a built SCFPotential, MiyamotoNagaiBasisPotential or
+// AzimuthalHarmonicPotential.
 lanfear::CompositeComponent component_from_tuple(py::tuple t) {
     if (t.size() != 5)
         throw std::runtime_error(
@@ -364,8 +458,14 @@ lanfear::CompositeComponent component_from_tuple(py::tuple t) {
             lanfear::PotentialVariant(core.cast<MiyamotoNagaiBasisPotential>()), coord_scale,
             phi_weight, acc_weight, label};
     }
+    if (py::isinstance<AzimuthalHarmonicPotential>(core)) {
+        return lanfear::CompositeComponent{
+            lanfear::PotentialVariant(core.cast<AzimuthalHarmonicPotential>()),
+            coord_scale, phi_weight, acc_weight, label};
+    }
     throw std::runtime_error(
-        "component core must be an SCFPotential or MiyamotoNagaiBasisPotential");
+        "component core must be an SCFPotential, MiyamotoNagaiBasisPotential or "
+        "AzimuthalHarmonicPotential");
 }
 
 CompositePotential make_composite(py::list components) {
@@ -376,11 +476,72 @@ CompositePotential make_composite(py::list components) {
     return CompositePotential(std::move(comps));
 }
 
+// --- Ring Green's function (azimuthal-harmonic potential building blocks) ----
+
+// Q_{m-1/2}(1 + delta) and its first two chi-derivatives for each delta.
+py::tuple toroidal_q_batch(CArray delta, int m_max) {
+    if (delta.ndim() != 1) throw std::runtime_error("delta must have shape (N,)");
+    if (m_max < 0) throw std::runtime_error("m_max must be >= 0");
+    const py::ssize_t n = delta.shape(0);
+    const py::ssize_t width = m_max + 1;
+    py::array_t<double> q({n, width}), dq({n, width}), d2q({n, width});
+    const double* d = delta.data();
+    double* qp = q.mutable_data();
+    double* dqp = dq.mutable_data();
+    double* d2qp = d2q.mutable_data();
+    {
+        py::gil_scoped_release release;
+        #pragma omp parallel for schedule(static)
+        for (py::ssize_t i = 0; i < n; ++i)
+            lanfear::toroidal_q(d[i], m_max, qp + i * width, dqp + i * width,
+                                d2qp + i * width);
+    }
+    return py::make_tuple(q, dq, d2q);
+}
+
+// Ring kernel g_m = Q_{m-1/2}(chi)/sqrt(R R_s) and its R, z, R-z derivatives
+// for each (R, z, R_s, z_s) quadruple.
+py::tuple ring_kernel_batch(CArray R, CArray z, CArray R_source, CArray z_source,
+                            double softening, int m_max) {
+    if (R.ndim() != 1 || z.ndim() != 1 || R_source.ndim() != 1 ||
+        z_source.ndim() != 1)
+        throw std::runtime_error("R, z, R_source, z_source must be 1-D");
+    const py::ssize_t n = R.shape(0);
+    if (z.shape(0) != n || R_source.shape(0) != n || z_source.shape(0) != n)
+        throw std::runtime_error("R, z, R_source, z_source must have equal length");
+    if (m_max < 0) throw std::runtime_error("m_max must be >= 0");
+    const py::ssize_t width = m_max + 1;
+    py::array_t<double> g({n, width}), g_R({n, width}), g_z({n, width}),
+        g_Rz({n, width});
+    const double *Rp = R.data(), *zp = z.data(), *Rsp = R_source.data(),
+                 *zsp = z_source.data();
+    double *gp = g.mutable_data(), *gRp = g_R.mutable_data(),
+           *gzp = g_z.mutable_data(), *gRzp = g_Rz.mutable_data();
+    const double eps2 = softening * softening;
+    {
+        py::gil_scoped_release release;
+        #pragma omp parallel
+        {
+            std::vector<double> work(3 * static_cast<std::size_t>(width));
+            #pragma omp for schedule(static)
+            for (py::ssize_t i = 0; i < n; ++i) {
+                const py::ssize_t o = i * width;
+                lanfear::ring_kernel(Rp[i], zp[i], Rsp[i], zsp[i], eps2, m_max,
+                                     gp + o, gRp + o, gzp + o, gRzp + o,
+                                     work.data(), work.data() + width,
+                                     work.data() + 2 * width);
+            }
+        }
+    }
+    return py::make_tuple(g, g_R, g_z, g_Rz);
+}
+
 // Direct-summation (softened point-mass) potential of (source_pos, source_mass)
-// evaluated at `points`, OpenMP-parallel over the points.
+// evaluated at `points`, OpenMP-parallel over the points. The softening is one
+// length for every source, or one per source.
 py::array_t<double> direct_potential_batch(CArray points, CArray source_pos,
                                            CArray source_mass,
-                                           double softening) {
+                                           CArray softening) {
     if (points.ndim() != 2 || points.shape(1) != 3)
         throw std::runtime_error("points must have shape (N, 3)");
     if (source_pos.ndim() != 2 || source_pos.shape(1) != 3)
@@ -390,11 +551,22 @@ py::array_t<double> direct_potential_batch(CArray points, CArray source_pos,
             "source_mass must have shape (M,) matching source_pos");
 
     const std::size_t m = static_cast<std::size_t>(source_pos.shape(0));
-    std::vector<double> sx(m), sy(m), sz(m), sm(m);
+    // A scalar (or length-1 array) softening applies to every source;
+    // otherwise one softening per source.
+    const bool uniform = softening.ndim() == 0 ||
+                         (softening.ndim() == 1 && softening.shape(0) == 1);
+    if (!uniform && (softening.ndim() != 1 ||
+                     static_cast<std::size_t>(softening.shape(0)) != m))
+        throw std::runtime_error(
+            "softening must be a scalar or have shape (M,) matching source_pos");
+    const double* eps = softening.data();
+
+    std::vector<double> sx(m), sy(m), sz(m), sm(m), se(m);
     auto sp = source_pos.unchecked<2>();
     auto smass = source_mass.unchecked<1>();
     for (std::size_t k = 0; k < m; ++k) {
         sx[k] = sp(k, 0); sy[k] = sp(k, 1); sz[k] = sp(k, 2); sm[k] = smass(k);
+        se[k] = uniform ? eps[0] : eps[k];
     }
 
     const py::ssize_t n = points.shape(0);
@@ -407,7 +579,7 @@ py::array_t<double> direct_potential_batch(CArray points, CArray source_pos,
         for (py::ssize_t i = 0; i < n; ++i)
             o(i) = lanfear::direct_potential(p(i, 0), p(i, 1), p(i, 2),
                                              sx.data(), sy.data(), sz.data(),
-                                             sm.data(), m, softening);
+                                             sm.data(), se.data(), m);
     }
     return out;
 }
@@ -496,13 +668,82 @@ PYBIND11_MODULE(_core, m) {
             }));
     register_orbit_api(disc);
 
+    // --- AzimuthalHarmonicPotential (Fourier in phi x Hermite tables in R, z) ---
+    py::class_<AzimuthalHarmonicPotential> azimuthal(m, "AzimuthalHarmonicPotential");
+    azimuthal
+        .def(py::init<int, int, int, double, double, double, double, bool, int,
+                      int>(),
+             py::arg("m_max"), py::arg("n_radial"), py::arg("n_vertical"),
+             py::arg("radial_scale"), py::arg("vertical_scale"),
+             py::arg("radial_extent"), py::arg("vertical_extent"),
+             py::arg("reflection_z"), py::arg("multipole_l_max"),
+             py::arg("blend_cells") = 2,
+             "Empty azimuthal-harmonic potential on a grid uniform in "
+             "asinh(R/radial_scale) over [0, radial_extent] and asinh(z/"
+             "vertical_scale) over [-vertical_extent, vertical_extent] ([0, "
+             "vertical_extent] if reflection_z). Fill it with set_harmonic.")
+        .def("set_harmonic", &azimuthal_set_harmonic, py::arg("m"),
+             py::arg("kind"), py::arg("value"), py::arg("d_R"), py::arg("d_z"),
+             py::arg("d_Rz"),
+             "Set the cos or sin term of order m from node data, each "
+             "(n_radial, n_vertical) at radial_nodes x vertical_nodes: the value "
+             "and its d/dR, d/dz and d2/dR dz. Enforces the axis (and mid-plane) "
+             "conditions and fits the exterior multipole.")
+        .def("fit_from_particles", &azimuthal_fit, py::arg("pos"), py::arg("mass"),
+             py::arg("softening"), py::arg("terms"), py::arg("progress") = false,
+             "Fill the listed terms [(m, 'cos'|'sin'), ...] from softened point "
+             "masses: pos (N,3), mass (N,), per-particle Plummer softening (N,), "
+             "G = 1. Sums the ring Green's function over particles at every node "
+             "(OpenMP over nodes, GIL released). With reflection_z each particle "
+             "also counts as its z-mirror at half weight. progress=True prints "
+             "'<X>% of grid nodes fitted' every 10% of nodes.")
+        .def_property_readonly("radial_nodes",
+                               &AzimuthalHarmonicPotential::radial_nodes)
+        .def_property_readonly("vertical_nodes",
+                               &AzimuthalHarmonicPotential::vertical_nodes)
+        .def_property_readonly("m_max", &AzimuthalHarmonicPotential::m_max)
+        .def_property_readonly("n_radial", &AzimuthalHarmonicPotential::n_radial)
+        .def_property_readonly("n_vertical",
+                               &AzimuthalHarmonicPotential::n_vertical)
+        .def_property_readonly("radial_scale",
+                               &AzimuthalHarmonicPotential::radial_scale)
+        .def_property_readonly("vertical_scale",
+                               &AzimuthalHarmonicPotential::vertical_scale)
+        .def_property_readonly("radial_extent",
+                               &AzimuthalHarmonicPotential::radial_extent)
+        .def_property_readonly("vertical_extent",
+                               &AzimuthalHarmonicPotential::vertical_extent)
+        .def_property_readonly("reflection_z",
+                               &AzimuthalHarmonicPotential::reflection_z)
+        .def_property_readonly("multipole_l_max",
+                               &AzimuthalHarmonicPotential::multipole_l_max)
+        .def_property_readonly("blend_cells",
+                               &AzimuthalHarmonicPotential::blend_cells)
+        .def("is_active",
+             [](const AzimuthalHarmonicPotential& s, int m, const std::string& kind) {
+                 return s.is_active(m, harmonic_kind(kind));
+             },
+             py::arg("m"), py::arg("kind"))
+        .def("multipole_degrees", &AzimuthalHarmonicPotential::multipole_degrees,
+             py::arg("m"))
+        .def("multipole_coefficients",
+             [](const AzimuthalHarmonicPotential& s, int m, const std::string& kind) {
+                 return s.multipole_coefficients(m, harmonic_kind(kind));
+             },
+             py::arg("m"), py::arg("kind"),
+             "Exterior multipole coefficients of a term, one per "
+             "multipole_degrees(m).")
+        .def(py::pickle(&azimuthal_getstate, &azimuthal_setstate));
+    register_orbit_api(azimuthal);
+
     // --- CompositePotential (multi-species linear superposition) ---
     py::class_<CompositePotential> composite(m, "CompositePotential");
     composite
         .def(py::init(&make_composite), py::arg("components"),
              "Build from a list of (core, coord_scale, phi_weight, "
              "acc_weight, label) tuples, one per species component; core is "
-             "an already-built SCFPotential or MiyamotoNagaiBasisPotential. See "
+             "an already-built SCFPotential, MiyamotoNagaiBasisPotential or "
+             "AzimuthalHarmonicPotential. See "
              "lanfear.MultiComponentPotential, which computes the weights.")
         .def_property_readonly("size", &CompositePotential::size)
         .def(py::pickle(
@@ -544,11 +785,25 @@ PYBIND11_MODULE(_core, m) {
     m.def("mn_density", &lanfear::mn_density, py::arg("R"), py::arg("z"),
           py::arg("a"), py::arg("b"));
 
+    m.def("toroidal_q", &toroidal_q_batch, py::arg("delta"), py::arg("m_max"),
+          "Toroidal functions Q_{m-1/2}(1 + delta), m = 0..m_max, for delta (N,) "
+          "> 0. Returns (q, dq, d2q), each (N, m_max + 1); dq and d2q are the "
+          "first and second derivatives with respect to chi = 1 + delta.");
+    m.def("ring_kernel", &ring_kernel_batch, py::arg("R"), py::arg("z"),
+          py::arg("R_source"), py::arg("z_source"), py::arg("softening"),
+          py::arg("m_max"),
+          "Plummer-softened ring kernel g_m = Q_{m-1/2}(chi) / sqrt(R R_source) "
+          "for equal-length (N,) arrays. Returns (g, g_R, g_z, g_Rz), each "
+          "(N, m_max + 1): the kernel and its derivatives with respect to the "
+          "field-point R, z and R-z. 1/sqrt(|x-x'|^2+eps^2) = (1/pi) sum_m eps_m "
+          "g_m cos(m dphi), eps_0 = 1, eps_m = 2.");
+
     m.def("direct_potential_batch", &direct_potential_batch, py::arg("points"),
           py::arg("source_pos"), py::arg("source_mass"), py::arg("softening"),
-          "Direct-summation softened point-mass potential of source_pos "
+          "Direct-summation spline-softened point-mass potential of source_pos "
           "(M,3)/source_mass (M,) evaluated at points (N,3); returns (N,). "
-          "OpenMP-parallel over points.");
+          "softening is a scalar applied to every source or an (M,) array, "
+          "one softening length per source. OpenMP-parallel over points.");
 
     m.def("shrinking_sphere_centre", &shrinking_sphere_centre_py,
           py::arg("pos"), py::arg("vel"), py::arg("mass"),

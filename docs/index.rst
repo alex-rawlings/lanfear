@@ -1,8 +1,8 @@
 lanfear
 =======
 
-Orbit analysis for galaxy simulations: SCF/disc potentials, MPI-parallel orbit
-integration, frequency analysis, and orbit classification. For installation see
+Orbit analysis for galaxy simulations: SCF, disc and azimuthal-harmonic
+potentials (including barred discs), MPI-parallel orbit integration, frequency analysis, and orbit classification. For installation see
 the `README <https://github.com/alex-rawlings/lanfear>`_.
 
 Everything in the API reference is also available directly on the top-level

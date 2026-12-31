@@ -47,6 +47,10 @@ class ValidationResult:
         90th-percentile relative error.
     worst : float
         Maximum relative error.
+    species : numpy.ndarray, optional
+        Species label of each sample point, set by
+        :meth:`MultiComponentPotential.validate` so the errors can be split
+        with :meth:`for_species`; None otherwise.
     """
 
     radii: np.ndarray  # HO-unit sample radii
@@ -54,6 +58,41 @@ class ValidationResult:
     median: float
     p90: float
     worst: float
+    species: Optional[np.ndarray] = None
+
+    def for_species(self, label: str) -> "ValidationResult":
+        """The errors at the sample points drawn from one species.
+
+        Parameters
+        ----------
+        label : str
+            Species label.
+
+        Returns
+        -------
+        result : ValidationResult
+            The same comparison restricted to that species' sample points.
+
+        Raises
+        ------
+        ValueError
+            If the result carries no species labels, or none of its points
+            belong to ``label``.
+        """
+        if self.species is None:
+            raise ValueError("this result has no per-point species labels")
+        mask = self.species == label
+        if not np.any(mask):
+            raise ValueError(f"no sample points belong to species '{label}'")
+        rel = self.rel_error[mask]
+        return ValidationResult(
+            radii=self.radii[mask],
+            rel_error=rel,
+            median=float(np.median(rel)),
+            p90=float(np.percentile(rel, 90)),
+            worst=float(np.max(rel)),
+            species=self.species[mask],
+        )
 
     def passed(self, tolerance: float) -> bool:
         """Test whether the fit meets a tolerance.
@@ -149,6 +188,7 @@ class SCFPotential(_PotentialBase):
     """Analytical potential (SCF field + softened point-mass black holes)."""
 
     DEFAULT_G = _PotentialBase.DEFAULT_G
+    geometry = "spherical"
 
     def __init__(
         self,

@@ -13,6 +13,7 @@ import os
 import sys
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lanfear as lf  # noqa: E402
@@ -125,6 +126,24 @@ def test_single_component_matches_standalone():
     print("single-component composite == standalone MiyamotoNagaiBasisPotential: OK")
 
 
+def test_components_use_own_scale_radius():
+    """Each species' basis is scaled to that species, not to the whole system."""
+    ps = disc_plus_halo_system()  # prepared: the global scale radius is cached
+    pot = lf.MultiComponentPotential.from_particles(
+        ps,
+        components={
+            "STAR": lf.mn_basis_component(n_radial=4, n_vert=2),
+            "DM": lf.scf_component(n_max=4, l_max=2),
+        },
+    )
+    cached = ps.scale_radius
+    for label, info in pot.components.items():
+        own = ps.select(ps.species_mask(label)).estimate_scale_radius()
+        assert np.isclose(info.scale_radius, own)
+        assert not np.isclose(info.scale_radius, cached, rtol=0.01)
+    assert ps.scale_radius == cached
+
+
 def test_two_component_matches_direct_sum():
     """A disc+halo composite reproduces direct summation of every particle."""
     ps = disc_plus_halo_system()
@@ -155,6 +174,52 @@ def test_two_component_matches_direct_sum():
     assert rel < 0.10
 
 
+def test_direct_sum_per_particle_softening():
+    """An (M,) softening array softens each source with its own length."""
+    rng = np.random.default_rng(1)
+    points = rng.normal(size=(200, 3))
+    pos_a, pos_b = rng.normal(size=(300, 3)), 3.0 * rng.normal(size=(500, 3))
+    mass_a, mass_b = np.full(300, 1e-3), np.full(500, 2e-3)
+    separate = lf._core.direct_potential_batch(
+        points, pos_a, mass_a, 0.05
+    ) + lf._core.direct_potential_batch(points, pos_b, mass_b, 0.4)
+    combined = lf._core.direct_potential_batch(
+        points,
+        np.r_[pos_a, pos_b],
+        np.r_[mass_a, mass_b],
+        np.r_[np.full(300, 0.05), np.full(500, 0.4)],
+    )
+    np.testing.assert_allclose(combined, separate, rtol=1e-12)
+    # Scalar and length-1 softening are both accepted and agree.
+    np.testing.assert_array_equal(
+        lf._core.direct_potential_batch(points, pos_a, mass_a, 0.05),
+        lf._core.direct_potential_batch(points, pos_a, mass_a, np.array([0.05])),
+    )
+    with pytest.raises(RuntimeError):
+        lf._core.direct_potential_batch(points, pos_a, mass_a, np.full(7, 0.05))
+    print("per-particle direct-sum softening: OK")
+
+
+def test_validate_single_particle_species():
+    """validate()'s adaptive default copes with a species of one particle."""
+    rng = np.random.default_rng(2)
+    n = 2_000
+    ps = lf.ParticleSystem(
+        pos=np.r_[rng.normal(size=(n, 3)), [[0.5, 0.0, 0.0]]],
+        vel=np.zeros((n + 1, 3)),
+        mass=np.full(n + 1, 1.0 / n),
+        ids=np.arange(n + 1),
+        species=np.r_[np.full(n, "STAR"), ["GAS"]],
+    )
+    spec = lf.scf_component(n_max=4, l_max=2)
+    pot = lf.MultiComponentPotential.from_particles(
+        ps, components={"STAR": spec, "GAS": spec}
+    )
+    softening = pot._direct_sum_softening(None, 32)
+    assert np.all(np.isfinite(softening)) and np.all(softening > 0.0)
+    assert np.isfinite(pot.validate(n_points=200).median)
+
+
 def test_validate_component():
     """validate_component() checks each species' own fit in isolation."""
     ps = disc_plus_halo_system()
@@ -178,6 +243,70 @@ def test_validate_component():
     except KeyError:
         pass
     print("validate_component: OK")
+
+
+def test_relabelled_bulge_gets_own_basis():
+    """A compact bulge stored as STAR, split off with relabel_species, is fitted better."""
+    n_disc, n_bulge = 8_000, 4_000
+    disc_pos, disc_mass = exponential_disc_particles(n=n_disc)
+    bulge_pos, bulge_mass = hernquist_particles(n=n_bulge, a=0.4, m_total=5e9)
+    n = n_disc + n_bulge
+    ps = lf.ParticleSystem(
+        pos=np.concatenate([disc_pos, bulge_pos]),
+        vel=np.zeros((n, 3)),
+        mass=np.concatenate([disc_mass, bulge_mass]),
+        ids=np.arange(n) + 1000,
+        species=np.full(n, "STAR"),
+    )
+    bulge_ids = np.arange(n_disc, n) + 1000
+    split = ps.relabel_species(np.isin(ps.ids, bulge_ids), "BULGE")
+
+    disc_spec = lf.mn_basis_component()
+    one = lf.MultiComponentPotential.from_particles(ps, {"STAR": disc_spec})
+    two = lf.MultiComponentPotential.from_particles(
+        split, {"STAR": disc_spec, "BULGE": lf.scf_component(n_max=10, l_max=2)}
+    )
+    assert {k: c.n_particles for k, c in two.components.items()} == {
+        "STAR": n_disc,
+        "BULGE": n_bulge,
+    }
+    assert np.isclose(two.field_mass, one.field_mass)
+    error_one = one.validate(n_points=1000).median
+    error_two = two.validate(n_points=1000).median
+    print(f"  one basis {error_one:.2%}, bulge split off {error_two:.2%}")
+    assert error_two < 0.7 * error_one
+
+
+def test_splitting_a_species_keeps_the_field():
+    """With one basis for both parts, a split changes nothing: the fit is linear."""
+    pos, mass = exponential_disc_particles(n=2_000)
+    ps = lf.ParticleSystem(
+        pos=pos,
+        vel=np.zeros_like(pos),
+        mass=mass,
+        ids=np.arange(len(pos)),
+        species=np.full(len(pos), "STAR"),
+    )
+    spec = lf.azimuthal_harmonic_component(
+        m_max=2,
+        n_radial=12,
+        n_vertical=13,
+        radial_scale=1.0,
+        vertical_scale=0.3,
+        radial_extent=30.0,
+        vertical_extent=30.0,
+        softening=0.1,
+        progress=False,
+    )
+    inner = ps.radius_mask(4.0)
+    whole = lf.MultiComponentPotential.from_particles(ps, {"STAR": spec})
+    parts = lf.MultiComponentPotential.from_particles(
+        ps.relabel_species(inner, "INNER"), {"STAR": spec, "INNER": spec}
+    )
+    points = np.random.default_rng(2).normal(scale=6.0, size=(200, 3))
+    np.testing.assert_allclose(
+        parts.potential(points), whole.potential(points), rtol=1e-9
+    )
 
 
 def test_pickle_and_n_max_l_max():
@@ -246,10 +375,20 @@ if __name__ == "__main__":
     test_missing_and_extra_component_raise()
     print("== single component == standalone ==")
     test_single_component_matches_standalone()
+    print("== components use their own scale radius ==")
+    test_components_use_own_scale_radius()
     print("== two-component vs direct sum ==")
     test_two_component_matches_direct_sum()
+    print("== per-particle direct-sum softening ==")
+    test_direct_sum_per_particle_softening()
+    print("== validate with a one-particle species ==")
+    test_validate_single_particle_species()
     print("== validate_component ==")
     test_validate_component()
+    print("== relabelled bulge ==")
+    test_relabelled_bulge_gets_own_basis()
+    print("== splitting a species keeps the field ==")
+    test_splitting_a_species_keeps_the_field()
     print("== pickle + n_max/l_max ==")
     test_pickle_and_n_max_l_max()
     print("== orbit pipeline ==")

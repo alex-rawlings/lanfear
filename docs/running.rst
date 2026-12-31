@@ -32,8 +32,16 @@ near corotation are integrated to span ``--periods`` body-frame periods, and a
 summary of the lengthening and the runaways is printed. ``--runaway-factor``
 sets the runaway flag. Adaptive extension of drifting orbits
 (``--max-extensions``, see :doc:`tuning`) is off by default, as in
-``analyse_family``. See "Figure rotation" in :doc:`preparation`;
-``scripts/trajectory.py`` takes the same ``--pattern-speed`` option.
+``analyse_family``. See "Figure rotation" in :doc:`preparation`.
+``--subsample N`` integrates ``N`` random particles of the family ``--fam``.
+The axes and the pattern speed are measured from the integrated family (``--fam``,
+by default ``STAR``), so stellar orbits are analysed in the stars' frame even in a
+massive halo. ``--species`` picks other species (``--species STAR GAS``), and
+``--species all`` uses every field particle, which is what ``prepare()`` does by
+default. The potential is built from all the particles in any case. See "A disc in a
+massive halo needs its own alignment" in :doc:`preparation`.
+``scripts/trajectory.py`` takes the same ``--pattern-speed``, ``--species`` and
+``--centre`` options, and by default uses the species of the particle it plots.
 For snapshots too large to hold in memory, such as cosmological boxes,
 ``--ids FILE`` loads only the listed particle IDs (the potential is then built
 from them alone) and ``--load-workers N`` reads the snapshot in ``N``

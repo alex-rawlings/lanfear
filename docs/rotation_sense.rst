@@ -48,7 +48,9 @@ field (non-BH) particle.
   stellar halo in ``"STAR"``) inflates it and pulls that component into the
   cylinder: give a disc-scale ``z_max`` explicitly then.
 - ``"auto"`` (default): cylindrical for families fitted with a disc basis in
-  ``potential`` (``mn_basis_component`` / ``MiyamotoNagaiBasisPotential``), spherical otherwise.
+  ``potential`` (``mn_basis_component`` / ``MiyamotoNagaiBasisPotential`` or
+  ``azimuthal_harmonic_component`` / ``AzimuthalHarmonicPotential``), spherical
+  otherwise (each potential class's ``geometry``).
   It is decided from the fit only, never from the particles' shape, and raises
   ``ValueError`` if there is no potential or the selected families mix disc and
   spheroidal fits.

@@ -35,6 +35,9 @@ Quickstart
    pot = lf.SCFPotential.from_particles(ps, n_max=18, l_max=7)
    # Flattened / disc-like systems: Miyamoto-Nagai disc basis (same interface).
    #   pot = lf.MiyamotoNagaiBasisPotential.from_particles(ps, n_radial=10, n_vert=3)
+   # Bars, spirals and other non-axisymmetric discs: azimuthal harmonics; see
+   # "Barred disc galaxies" below.
+   #   pot = lf.AzimuthalHarmonicPotential.from_particles(ps, m_max=6, symmetry="bisymmetric")
    #
    # A system built from physically distinct species -- e.g. a stellar disc
    # embedded in a dark-matter halo -- gets an independent fit PER SPECIES,
@@ -49,6 +52,12 @@ Quickstart
    #       },
    #   )
    #   pot.validate_component("DM")   # goodness-of-fit of one species alone
+   #   pot.validate().for_species("STAR")  # composite error at STAR probes; the
+   #   # direct sum softens each species at its own neighbour spacing
+   #
+   # Two distinct populations stored as one particle type (a classical bulge
+   # among the stars) can be split first; see "Splitting a species" below:
+   #   ps = ps.relabel_species(np.isin(ps.ids, bulge_ids), "BULGE")
    result = pot.validate()                       # analytic potential vs direct sum
    print(result)                                 # median / p90 / worst rel. error
    assert result.passed(tolerance=0.02)
@@ -222,6 +231,112 @@ Quickstart
        # error of one of the thresholds above. For the probability of every
        # label under that error, see :doc:`probabilistic_classification`:
        #   prob = res.classify_probabilistic()
+
+Barred disc galaxies
+--------------------
+
+The stars of a barred disc need no splitting into "bar" and "disc": one
+azimuthal-harmonic component holds both, the axisymmetric part in its m = 0 term
+and the bar in the even m >= 2 terms. Gas, thinner and clumpier than the stars,
+gets a component of its own, and the dark matter an SCF one.
+
+.. code-block:: python
+
+   import numpy as np
+   import lanfear as lf
+
+   ps = lf.ParticleSystem.from_gadget_hdf5("snapshot.hdf5")
+
+   # 1. Centre, align and measure the bar's pattern speed. species="STAR" takes
+   #    the frame from the stars; a massive halo would otherwise set the axes.
+   #    Without a central BH, add centre="shrinking_sphere".
+   ps.prepare(species="STAR", pattern_speed_method="harmonic")
+
+   # 2. Is there a bar, how long is it, and does what lies beyond it rotate
+   #    with it? Only one pattern speed is modelled.
+   bar = ps.bar_region(species="STAR")
+   print(bar.significant, bar.pattern_speed, bar.uncertainty, bar.phase_constant_radius)
+   ps.harmonic_pattern_speed(m=2, species="STAR").plot()
+
+   # 3. Fit one component per species, and check each against the direct sum.
+   pot = lf.MultiComponentPotential.from_particles(
+       ps,
+       components={
+           "STAR": lf.azimuthal_harmonic_component(m_max=6, symmetry="bisymmetric"),
+           "GAS": lf.azimuthal_harmonic_component(m_max=6),
+           "DM": lf.scf_component(n_max=16, l_max=4),
+       },
+   )
+   result = pot.validate()
+   for species in pot.components:
+       print(species, result.for_species(species))
+
+   # 4. Integrate and classify the stars in the rotating potential.
+   res = lf.analyse_family(pot, ps, family="STAR")
+   if res is not None:                           # None on non-root MPI ranks
+       res.save("orbits.npz")
+       cls = res.classify()
+       cls.counts(scheme="family")               # x1, x2, corotation, tubes, boxes, ...
+
+Points to watch:
+
+- **One pattern speed.** Spiral arms, gas response and halo triaxiality are all
+  carried round at the bar's speed. See "One pattern speed only" and "Checking the
+  halo" in :doc:`preparation` for how to check whether that matters.
+- **Symmetry.** ``"bisymmetric"`` discards odd m. If a warning reports a
+  significant m = 1, check the centre before anything else.
+- **Orbit labels in a bar** are less certain than in a slowly tumbling
+  elliptical: the classification thresholds are not calibrated against an exact
+  reference for fast rotators, and only planar resonances are detected, so
+  vertical ones (x1v1, the boxy/peanut families) are not identified. See
+  "Calibrated defaults and validated range" and "Azimuthal-harmonic potential:
+  accuracy and settings" in :doc:`tuning`.
+- ``scripts/run_orbits_mpi.py`` fits an SCF potential only. For a barred disc run
+  a script like the one above, under ``srun`` for MPI: only the root rank needs
+  ``ps`` and ``pot``, so do steps 1--3 there and pass ``None`` on the others (see
+  :doc:`running`).
+
+Splitting a species
+-------------------
+
+``MultiComponentPotential`` gives each species one basis, but a particle type can
+hold physically distinct populations: a classical bulge or a nuclear disc stored
+with the disc stars. ``relabel_species`` gives such a population its own species label,
+and so its own basis. Select it by whatever identifies it, such as a list of IDs
+from the initial conditions:
+
+.. code-block:: python
+
+   ps = ps.relabel_species(np.isin(ps.ids, bulge_ids), "BULGE")   # returns a new system
+   pot = lf.MultiComponentPotential.from_particles(
+       ps,
+       components={
+           "STAR": lf.mn_basis_component(),
+           "BULGE": lf.scf_component(n_max=12, l_max=4),
+           "DM": lf.scf_component(n_max=18, l_max=7),
+       },
+   )
+   res = lf.analyse_family(pot, ps, family=("STAR", "BULGE"))   # all the stars
+
+- An integer array passed as the mask means positions in the arrays, as for
+  ``select``. Use ``np.isin(ps.ids, ...)`` for particle IDs.
+- ``"STAR"`` no longer includes the bulge. Name both labels wherever all the
+  stars are meant (``family=``, ``species_mask``, ``bar_region(species=...)``).
+- Relabelling to an existing label merges the two populations. Black holes
+  cannot be relabelled, nor can particles be turned into black holes.
+
+How much a split gains depends on the bases. For an exponential disc (scale
+length 3 kpc) with a compact Hernquist bulge (scale 0.4 kpc, a third of the
+mass), giving the bulge an SCF component cut the median force error at 0.2--1 kpc
+from 18% to 3.9% with a Miyamoto-Nagai disc, but only from 3.3% to 2.9% with an
+azimuthal-harmonic one, which follows both populations by itself.
+
+**Do not split a bar from its disc this way.** Poisson's equation is linear, so
+splitting the particles does not change their total field. A split helps only if
+the parts need different bases, and one ``azimuthal_harmonic_component`` already
+represents a bar and its disc together. Every component rotates at the same
+pattern speed, so a split does not decouple the bar from the disc either. Bar
+membership is also ambiguous, and a cut adds edges and noise to both parts.
 
 SMBH binaries
 -------------

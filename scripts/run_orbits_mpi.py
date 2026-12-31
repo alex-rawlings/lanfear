@@ -32,6 +32,12 @@ Rotating figures: by default the pattern speed is estimated from the snapshot
 one). Orbits near corotation are integrated for longer, up to
 ``--max-body-period-factor`` times.
 
+Frame: the axes and the pattern speed are measured from the family being
+integrated, so stellar orbits (``--fam STAR``, the default) are analysed in the
+stars' frame even inside a massive halo. ``--species`` chooses other species, and
+``--species all`` uses every field particle. The potential is always built from
+all of them.
+
 Rotation-sense references (``--reference``, repeatable) are measured from the
 whole prepared system, before integrating, and saved with the results, e.g.
 ``--reference field --reference DM --reference STAR:5 --reference STAR:local``
@@ -49,12 +55,12 @@ job.
 
 import argparse
 import os
-import sys
 import tempfile
 import time
-import traceback
 import numpy as np
 import lanfear as lf
+
+from mpi_helpers import abort_on_error, run_on_root
 
 
 def make_dummy_snapshot(path, n, a=3.0, m_total=1e10, seed=5):
@@ -136,69 +142,30 @@ def resolve_centre(particles, centre):
     return "bh_all" if np.any(particles.species == "BH") else "shrinking_sphere"
 
 
-def run_on_root(comm, rank, setup):
-    """Run ``setup`` on the root rank and make every rank agree on its outcome.
-
-    Only the root rank does the set-up work, while the other ranks go straight
-    to the collective orbit integration. If the set-up failed and the others
-    were not told, they would wait in that collective forever. The outcome is
-    therefore broadcast: on failure the root re-raises the error and the other
-    ranks exit with status 1.
+def resolve_species(species, family):
+    """Pick the species that define the frame.
 
     Parameters
     ----------
-    comm : mpi4py.MPI.Comm or None
-        The communicator (None for a serial run).
-    rank : int
-        This process's rank.
-    setup : callable
-        Called with no arguments on the root rank only.
+    species : sequence of str or None
+        ``--species`` value.
+    family : str
+        The integrated family (``--fam``).
 
     Returns
     -------
-    result : object
-        ``setup()``'s return value on the root rank, None elsewhere.
+    species : tuple of str or None
+        For ``ParticleSystem.prepare(species=...)``: the integrated family if
+        ``--species`` was not given, None (every field species) for 'all',
+        otherwise the given labels.
     """
-    result = error = None
-    if rank == 0:
-        try:
-            result = setup()
-        except Exception as exc:  # re-raised below, after telling the others
-            error = exc
-    failed = error is not None
-    if comm is not None:
-        failed = comm.bcast(failed, root=0)
-    if failed:
-        if rank == 0:
-            raise error
-        sys.exit(1)
-    return result
-
-
-def abort_on_error(func):
-    """Run ``func``, aborting every MPI rank if it raises.
-
-    An exception on one rank otherwise leaves the others waiting forever in
-    the next collective (for instance the orbit integration). The traceback is
-    printed first, then ``MPI.COMM_WORLD.Abort(1)`` stops the whole job. In a
-    serial run, or if MPI was never imported, the exception propagates as
-    usual. ``SystemExit`` (argparse errors, the coordinated exit of
-    :func:`run_on_root`) is not caught.
-
-    Parameters
-    ----------
-    func : callable
-        Called with no arguments.
-    """
-    try:
-        func()
-    except Exception:
-        mpi = sys.modules.get("mpi4py.MPI")
-        if mpi is None or mpi.COMM_WORLD.Get_size() == 1:
-            raise
-        traceback.print_exc()
-        sys.stderr.flush()
-        mpi.COMM_WORLD.Abort(1)
+    if species is None:
+        return (family,)
+    if "all" in species:
+        if len(species) > 1:
+            raise ValueError("--species all cannot be combined with other species")
+        return None
+    return tuple(species)
 
 
 def report_rotation(res):
@@ -287,8 +254,8 @@ def main():
         "--subsample",
         type=int,
         default=None,
-        help="integrate a random subset of this many particles (default: all); "
-        "the potential is still built from all loaded particles",
+        help="integrate a random subset of this many particles of the family "
+        "--fam, within --r-max if given (default: all); the potential is still built from all loaded particles",
     )
     ap.add_argument(
         "--seed",
@@ -303,6 +270,16 @@ def main():
         help="particle family to integrate",
         default="STAR",
         choices=["STAR", "DM"],
+    )
+    ap.add_argument(
+        "--species",
+        type=str,
+        nargs="+",
+        default=None,
+        help="species whose particles define the axes, their signs, the pattern "
+        "speed and the shrinking-sphere centre, e.g. '--species STAR GAS', or "
+        "'all' for every field particle (default: the family given by --fam). "
+        "The potential is built from all loaded particles either way",
     )
     ap.add_argument(
         "--centre",
@@ -389,6 +366,10 @@ def main():
     args = ap.parse_args()
     if args.ids is not None and args.file is None:
         ap.error("--ids needs --file")
+    try:
+        frame_species = resolve_species(args.species, args.fam)
+    except ValueError as exc:
+        ap.error(str(exc))
     lf.set_verbosity("INFO")
     POT_TOL = 0.001  # 0.1% potential target agreement (median)
 
@@ -426,8 +407,14 @@ def main():
             n_workers=args.load_workers,
         )
         centre = resolve_centre(particles, args.centre)
-        print(f"[root] centring with '{centre}'", flush=True)
-        particles.prepare(centre=centre, pattern_speed=args.pattern_speed)
+        print(
+            f"[root] centring with '{centre}'; frame from "
+            f"{'all field particles' if frame_species is None else ' + '.join(frame_species)}",
+            flush=True,
+        )
+        particles.prepare(
+            centre=centre, pattern_speed=args.pattern_speed, species=frame_species
+        )
         potential = lf.SCFPotential.from_particles(
             particles, n_max=args.n_max, l_max=args.l_max
         )
@@ -438,14 +425,18 @@ def main():
                 f"{POT_TOL:.1%}"
             )
         print(f"\nPASS: median agreement {pot_result.median:.3%} < {POT_TOL:.1%}")
-        # Optionally integrate only the orbits within --r-max; the potential is
-        # still built from every particle.
-        to_integrate = particles
+        # Integrate one family, optionally only within --r-max and a random subset
+        # of it; the potential is still built from every particle. The family is
+        # selected first, so that --subsample counts its particles alone.
+        to_integrate = particles.select(particles.species_mask(args.fam))
+        n_family = to_integrate.n_particles
+        if n_family == 0:
+            raise RuntimeError(f"the snapshot has no '{args.fam}' particles")
         if args.r_max is not None:
-            to_integrate = particles.select(particles.radius_mask(args.r_max))
+            to_integrate = to_integrate.select(to_integrate.radius_mask(args.r_max))
             print(
                 f"[root] restricting integration to r < {args.r_max:g}: "
-                f"{to_integrate.n_particles} of {particles.n_particles} particles",
+                f"{to_integrate.n_particles} of {n_family} {args.fam} particles",
                 flush=True,
             )
         if args.subsample is not None:
@@ -455,7 +446,7 @@ def main():
             )
             print(
                 f"[root] subsampling {to_integrate.n_particles} of {before} "
-                f"particles for integration (seed={args.seed})",
+                f"{args.fam} particles for integration (seed={args.seed})",
                 flush=True,
             )
         print(
